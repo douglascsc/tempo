@@ -12,7 +12,7 @@ async function refresh() {
     await loadForecast();
     renderCards();
     renderChart();
-    runNowcast().then(() => { renderCards(); renderCitySel(); }); // pílulas de chuva no seletor
+    runNowcast().then(() => { renderCards(); renderCitySel(); tickClock(); }); // pílulas de chuva no seletor
     lastOk = new Date();
     st.className = "muted";
     tickClock();
@@ -38,7 +38,9 @@ addEventListener("online", () => refresh());
 // Horários relativos ("há X min") avançam sozinhos, sem recarregar a página
 function tickClock() {
   const st = document.getElementById("updated");
-  if (lastOk && st.className === "muted") st.textContent = "Atualizado " + atAgo(lastOk);
+  // horário da busca + horário da imagem do radar usada nos cálculos (não são o mesmo)
+  if (lastOk && st.className === "muted") st.textContent = "Atualizado " + atAgo(lastOk) +
+    (radarMotion ? ` · radar das ${hhmm(radarMotion.time)} (${agoTxt(radarMotion.time)})` : "");
   renderRadarMotion();
 }
 setInterval(tickClock, 30000);
