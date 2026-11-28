@@ -30,8 +30,9 @@ fs.mkdirSync(outDir, { recursive: true });
 const now = Date.now(), bust = Math.floor(now / 60000);
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
-async function getPng(n) {
-  if (process.env.NOWCAST_LOCAL) return PNG.sync.read(fs.readFileSync(path.join(process.env.NOWCAST_LOCAL, `radar_poa_${n}.png`))); // teste
+// PNG cru (bytes) da imagem n (1 = mais recente); getPng devolve já decodificada
+async function getBuf(n) {
+  if (process.env.NOWCAST_LOCAL) return fs.readFileSync(path.join(process.env.NOWCAST_LOCAL, `radar_poa_${n}.png`)); // teste
   // Busca pelo Worker (Cloudflare, servidor perto do Brasil): direto da Climatempo, o robô (que roda
   // nos EUA) às vezes recebia imagens de ~30 min antes, vindas do cache. Na 3ª tentativa vai direto.
   // ?m= passa por cima do cache da Climatempo (que entrega imagens velhas e fora de ordem)
@@ -41,10 +42,11 @@ async function getPng(n) {
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(20000) });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return PNG.sync.read(Buffer.from(await r.arrayBuffer()));
+      return Buffer.from(await r.arrayBuffer());
     } catch (e) { if (i === 2) throw e; await new Promise(r => setTimeout(r, 3000)); }
   }
 }
+const getPng = async n => PNG.sync.read(await getBuf(n));
 // grade fina (1 pixel da imagem = ~0,3 km) para a chuva; grossa (3 x 3 = ~0,9 km) para o movimento
 const frameOf = png => {
   const t = poaTime(png.data, png.width);
@@ -115,7 +117,7 @@ function scoreSummary(dias) {
 }
 
 // ----- 1) imagem mais nova e formato -----
-const png1 = await getPng(1);
+const buf1 = await getBuf(1), png1 = PNG.sync.read(buf1);
 const motivo = poaCheck(png1.data, png1.width, png1.height);
 if (motivo) {
   log("formato:", motivo);
@@ -128,13 +130,53 @@ if (!f1) throw new Error("horário da imagem 1 ilegível");
 log("imagem mais nova:", new Date(f1.time * 1000).toISOString());
 if (estado.last === f1.time && estado.status === "ok") { log("sem imagem nova, nada a fazer"); process.exit(0); }
 
-// ----- 2) demais imagens (4 de cada vez) -----
-const frames = [f1];
-const rest = POA_FRAMES_ROBO.filter(n => n !== 1);
-for (let i = 0; i < rest.length; i += 4) {
-  const part = await Promise.all(rest.slice(i, i + 4).map(n => getPng(n).then(frameOf).catch(e => { log("imagem", n, e.message); return null; })));
-  frames.push(...part.filter(Boolean));
+// ----- 2) demais imagens: só baixa as novas; as anteriores vêm da pasta guardada entre execuções -----
+// (cache do GitHub em FRAMES_DIR, arquivos <horário>.png). Assim cada execução baixa ~3 imagens
+// da Climatempo em vez de 24.
+const DIR = process.env.FRAMES_DIR || "";
+const cached = new Map(); // horário (s) -> arquivo
+if (DIR) {
+  fs.mkdirSync(DIR, { recursive: true });
+  for (const f of fs.readdirSync(DIR)) { const m = /^(\d+)\.png$/.exec(f); if (m) cached.set(+m[1], path.join(DIR, f)); }
 }
+const guarda = (t, buf) => { if (DIR) fs.writeFileSync(path.join(DIR, `${t}.png`), buf); };
+const lim = f1.time - 2 * 3600 - 600; // ~2 h 10 min
+guarda(f1.time, buf1);
+const frames = [f1];
+let baixadas = 1, doCache = 0, n = 2;
+// imagens novas desde a execução anterior: baixa em ordem até chegar numa que já está guardada
+for (; n <= 24; n++) {
+  let buf;
+  try { buf = await getBuf(n); } catch (e) { log("imagem", n, e.message); continue; }
+  baixadas++;
+  const F = frameOf(PNG.sync.read(buf));
+  if (!F) continue;
+  const ja = cached.has(F.time);
+  frames.push(F);
+  if (!ja) guarda(F.time, buf);
+  if (ja) break; // daqui para trás já está guardado
+}
+// as demais (últimas ~2 h) saem da pasta
+for (const [t, file] of cached) {
+  if (t < lim || frames.some(f => f.time === t)) continue;
+  try { const F = frameOf(PNG.sync.read(fs.readFileSync(file))); if (F && F.time === t) { frames.push(F); doCache++; } } catch {}
+}
+// pasta vazia ou com buracos (primeira execução, imagem que faltou): baixa o resto (4 de cada vez)
+if (frames.length < 20 && n < 24) {
+  const rest = POA_FRAMES_ROBO.filter(k => k > n);
+  for (let i = 0; i < rest.length; i += 4) {
+    const part = await Promise.all(rest.slice(i, i + 4).map(k => getBuf(k).then(buf => {
+      baixadas++;
+      const F = frameOf(PNG.sync.read(buf));
+      if (F && !frames.some(f => f.time === F.time)) { guarda(F.time, buf); return F; }
+      return null;
+    }).catch(e => { log("imagem", k, e.message); return null; })));
+    frames.push(...part.filter(Boolean));
+  }
+}
+// limpa a pasta: fica só o que ainda serve (últimas ~2 h 10 min)
+if (DIR) for (const f of fs.readdirSync(DIR)) { const m = /^(\d+)\.png$/.exec(f); if (m && +m[1] < lim) fs.unlinkSync(path.join(DIR, f)); }
+log(`imagens: ${baixadas} baixadas da Climatempo, ${doCache} da pasta guardada`);
 const seen = new Set();
 const past = frames.filter(f => !seen.has(f.time) && seen.add(f.time)).sort((a, b) => a.time - b.time);
 log(`${past.length} imagens: ${past.map(f => new Date(f.time * 1000).toISOString().slice(11, 16)).join(" ")}`);
