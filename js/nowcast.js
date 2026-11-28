@@ -193,7 +193,7 @@ function renderScore() {
   if (!el) return;
   const s = radarScore;
   const tot = s ? s.blocos.reduce((a, b) => a + b.hits + b.misses, 0) : 0;
-  if (!s || tot < 5) { el.innerHTML = s ? `${uIcon("info")} Acerto da previsão: ainda juntando dados (${s.dias} dias)` : ""; return; }
+  if (!s || tot < 5) { el.innerHTML = s ? `${uIcon("info")} Acerto da previsão: ainda juntando dados${s.dias ? ` (${s.dias} ${s.dias > 1 ? "dias" : "dia"})` : ""}` : ""; return; }
   const pct = (a, b) => (b ? `${Math.round(a / b * 100)}%` : "–");
   const lbl = ["0–30", "30–60", "60–90", "90–120"];
   el.innerHTML = `${uIcon("info")} <b>Acerto da previsão</b> (últimos ${s.dias} dias, todas as cidades): quando choveu, foi avisado ` +
