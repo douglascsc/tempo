@@ -292,10 +292,14 @@ function selectCity(id) {
   updateRiver();
 }
 
-// O Rio dos Sinos só aparece (e só é consultado) quando Campo Bom está escolhida
+// O cartão do rio só aparece (e só é consultado) nas cidades com rio: Campo Bom, Sapucaia,
+// Sapiranga (Rio dos Sinos) e Porto Alegre (Guaíba)
 function updateRiver() {
-  const box = document.getElementById("river"), show = selected === "cb";
-  box.hidden = !show;
-  if (show && box.querySelector(".skel-line")) loadRiver(); // ainda não carregou
+  const box = document.getElementById("river"), R = riverOf(selected);
+  box.hidden = !R;
+  if (!R || box.dataset.city === selected) return; // sem rio, ou já carregado para esta cidade
+  box.dataset.city = selected;
+  box.innerHTML = `<h2>${R.title}</h2><div class="skel-line"></div><div class="skel-line"></div><div class="skel-line short"></div><div class="skel-box"></div>`;
+  loadRiver();
 }
 
