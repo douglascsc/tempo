@@ -64,26 +64,20 @@ function ocrDigits(dk, x0, x1) {
   return runs.map(([a, b]) => ocrDigit(dk, a, b)).join("");
 }
 // horário da imagem (ms) ou null se não conseguir ler
-function poaTime(px, W) {
+function poaTime(px, W, anyDate) {
   const dk = (i, j) => { const k = (j * W + i) * 4; return 1 - (px[k] + px[k + 1] + px[k + 2]) / 765; };
-  const dm = ocrDigits(dk, 1290, 1376), hm = ocrDigits(dk, 1455, 1595); // "2811" e "130500"
+  const dm = ocrDigits(dk, 1285, 1380), hm = ocrDigits(dk, 1455, 1625); // "2811" e "130500"
   if (!/^\d{4}$/.test(dm) || !/^\d{6}$/.test(hm)) return null;
   const now = new Date(), D = +dm.slice(0, 2), M = +dm.slice(2, 4), h = +hm.slice(0, 2), m = +hm.slice(2, 4);
   if (D < 1 || D > 31 || M < 1 || M > 12 || h > 23 || m > 59) return null;
   let y = now.getUTCFullYear();
   if (M === 12 && now.getUTCMonth() === 0) y--; // virada do ano
   const t = Date.UTC(y, M - 1, D, h + 3, m); // horário de Brasília (UTC-3)
-  return t > Date.now() + 15 * 60e3 || t < Date.now() - 2 * 864e5 ? null : t;
+  return !anyDate && (t > Date.now() + 15 * 60e3 || t < Date.now() - 2 * 864e5) ? null : t;
 }
 
-// ----- Uma imagem -> grade de dBZ -----
-async function poaFrame(blob, keepImages) {
-  const bm = await createImageBitmap(blob);
-  const cv = document.createElement("canvas"); cv.width = bm.width; cv.height = bm.height;
-  const ctx = cv.getContext("2d", { willReadFrequently: true });
-  ctx.drawImage(bm, 0, 0);
-  const img = ctx.getImageData(0, 0, cv.width, cv.height), px = img.data, W = cv.width;
-  const time = poaTime(px, W);
+// ----- Uma imagem -> grade de dBZ (px = pixels RGBA, W = largura) -----
+function poaGrid(px, W) {
   const G = POA_GEO, g = new Uint8Array(G.W * G.H), dots = [];
   const { x0, y0, legX, legY } = POA_IMG;
   for (let gy = 0; gy < G.H; gy++) for (let gx = 0; gx < G.W; gx++) {
@@ -101,7 +95,33 @@ async function poaFrame(blob, keepImages) {
   for (const p of dots) for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) {
     const q = p + j * G.W + i; if (q >= 0 && q < g.length) g[q] = 0;
   }
-  const fr = { time: time && time / 1000, g, W: G.W, H: G.H, geo: G };
+  return { g, W: G.W, H: G.H, geo: G };
+}
+
+// A imagem continua no formato esperado? (tamanho, escala de cores e horário no lugar de sempre)
+// Devolve null se está tudo certo, ou o motivo.
+const POA_BAR = { x0: 1243, w: 400, y: 1255, n: 22 };
+function poaCheck(px, W, H) {
+  if (W !== POA_IMG.W || H !== POA_IMG.H) return `tamanho ${W}x${H}`;
+  let bad = 0;
+  for (let k = 0; k < POA_BAR.n; k++) {
+    const x = Math.round(POA_BAR.x0 + (k + 0.5) * POA_BAR.w / POA_BAR.n), i = (POA_BAR.y * W + x) * 4;
+    const c = (px[i] << 16) | (px[i + 1] << 8) | px[i + 2];
+    if (k < POA_PAL.length ? c !== parseInt(POA_PAL[k], 16) : c !== 0) bad++;
+  }
+  if (bad) return "escala de cores mudou";
+  if (!poaTime(px, W, true)) return "horário ilegível";
+  return null;
+}
+
+async function poaFrame(blob, keepImages) {
+  const bm = await createImageBitmap(blob);
+  const cv = document.createElement("canvas"); cv.width = bm.width; cv.height = bm.height;
+  const ctx = cv.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(bm, 0, 0);
+  const img = ctx.getImageData(0, 0, cv.width, cv.height), px = img.data, W = cv.width;
+  const time = poaTime(px, W);
+  const fr = { time: time && time / 1000, ...poaGrid(px, W) };
   if (keepImages) fr.images = await poaImages(img, ctx);
   return fr;
 }
@@ -161,3 +181,5 @@ async function poaFrames() {
   const seen = new Set();
   return out.filter(f => f && f.time && !seen.has(f.time) && seen.add(f.time)).sort((a, b) => a.time - b.time);
 }
+
+if (typeof module !== "undefined") module.exports = { poaGrid, poaTime, poaCheck, POA_GEO, POA_FRAMES };

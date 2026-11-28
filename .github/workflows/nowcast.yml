@@ -1,0 +1,36 @@
+# Robô do nowcast: a cada 5 min calcula a chuva prevista com o radar de POA
+# e publica no branch "dados" (o Worker radar-poa repassa para o site).
+name: Nowcast radar POA
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+concurrency:
+  group: nowcast
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  nowcast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Instala pngjs
+        working-directory: scripts/nowcast
+        run: npm install --no-audit --no-fund
+      - name: Estado anterior
+        run: git fetch --depth=1 origin dados && git show origin/dados:estado.json > /tmp/estado.json || echo '{}' > /tmp/estado.json
+      - name: Calcula
+        run: node scripts/nowcast/nowcast.mjs /tmp/estado.json /tmp/out
+      - name: Publica no branch dados
+        run: |
+          [ -f /tmp/out/nowcast.json ] || { echo "nada novo"; exit 0; }
+          cd /tmp/out
+          git init -q -b dados
+          git add nowcast.json estado.json
+          git -c user.name="nowcast" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "nowcast $(date -u +%H:%M)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" dados

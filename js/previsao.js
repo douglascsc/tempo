@@ -185,7 +185,7 @@ function nowcastHtml(n) {
       <div class="nc-head">${head}</div>
       ${sub.length ? `<div class="nc-sub">${sub.join(" · ")}</div>` : ""}
       <div class="nc-near">Chuva mais próxima: ${near}${spread ? ` · ${spread}` : ""}</div>
-      ${radarMotion?.from ? `<div class="nc-move">${uIcon("compass")} A chuva está andando de <b>${radarMotion.from}</b> para <b>${toDir(radarMotion.from)}</b>, a ~${Math.round(radarMotion.speed)} km/h</div>` : ""}
+      ${(n.from || radarMotion?.from) ? `<div class="nc-move">${uIcon("compass")} A chuva ${n.from ? "perto daqui " : ""}está andando de <b>${n.from || radarMotion.from}</b> para <b>${toDir(n.from || radarMotion.from)}</b>, a ~${Math.round(n.from ? n.speed : radarMotion.speed)} km/h</div>` : ""}
       <div class="nc-past muted">${pastTxt} (estimativa do radar)</div>
       ${cellHtml}
     </div>
@@ -228,7 +228,7 @@ function renderCards() {
     </div>
     ${nowcastHtml(nowcast[c.id])}
     ${srcLine(`mini-radar: radar de Porto Alegre, imagem da ${SRC.ct} (horário embaixo dele) ·
-      chuva nas próximas 2 h, distâncias, mm e direção: ${radarMotion?.src === "rv" ? `radar ${SRC.rv}${POA_PROXY ? " (radar de POA indisponível no momento)" : ""}` : `radar de Porto Alegre (${SRC.ct})`}${radarMotion ? ` (imagem às ${hhmm(radarMotion.time)})` : ""}, mm são estimativa ·
+      chuva nas próximas 2 h, distâncias, mm e direção: ${radarMotion?.src === "rv" ? `radar ${SRC.rv}${POA_PROXY ? ` (radar de POA ${poaWarn ? "fora do padrão" : "indisponível"} no momento)` : ""}` : `radar de Porto Alegre (${SRC.ct})${radarMotion?.server ? ", calculado a cada 5 min" : ""}`}${radarMotion ? ` (imagem às ${hhmm(radarMotion.time)})` : ""}, mm são estimativa ·
       máx/mín: previsão do tempo ${SRC.om} · cores: Defesa Civil · avisos: ${SRC.inmet}`)}
   </article>`;
   ctCrop(box.querySelector(".ct-mini"), c);
