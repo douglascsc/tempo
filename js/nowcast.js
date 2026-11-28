@@ -21,13 +21,13 @@ async function radarGrid(host, path) {
   const W = (x1 - x0 + 1) * TILE, H = (y1 - y0 + 1) * TILE;
   const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
   const ctx = cv.getContext("2d", { willReadFrequently: true });
-  const jobs = [];
+  const jobs = []; let failed = 0;
   for (let tx = x0; tx <= x1; tx++) for (let ty = y0; ty <= y1; ty++) {
     const img = new Image(); img.crossOrigin = "anonymous";
     img.src = `${host}${path}/256/${Z}/${tx}/${ty}/2/0_0.png`;
     // tempo limite por imagem: um tile que não responde não trava o cálculo
     const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 15000));
-    jobs.push(Promise.race([img.decode(), timeout]).then(() => ctx.drawImage(img, (tx - x0) * TILE, (ty - y0) * TILE)).catch(() => {}));
+    jobs.push(Promise.race([img.decode(), timeout]).then(() => ctx.drawImage(img, (tx - x0) * TILE, (ty - y0) * TILE)).catch(() => { failed++; }));
   }
   await Promise.all(jobs);
   const px = ctx.getImageData(0, 0, W, H).data, g = new Uint8Array(W * H);
@@ -35,7 +35,7 @@ async function radarGrid(host, path) {
     if (px[i + 3] < 250) continue; // tons translúcidos = abaixo de 15 dBZ
     g[j] = COLOR_DBZ.get((px[i] << 16) | (px[i + 1] << 8) | px[i + 2]) || 0;
   }
-  return { g, W, H, ox: x0 * TILE, oy: y0 * TILE, cv };
+  return { g, W, H, ox: x0 * TILE, oy: y0 * TILE, cv, failed };
 }
 
 // Procura o deslocamento (em pixels) que melhor leva a imagem antiga até a nova
@@ -97,6 +97,8 @@ async function runNowcast(attempt = 1) {
     const past = d.radar.past.slice(-13);         // até 2 h de imagens (1 a cada 10 min)
     const grids = await Promise.all(past.map(f => radarGrid(d.host, f.path)));
     const N = grids[grids.length - 1], newF = past[past.length - 1];
+    // tile que não veio (ex.: limite de pedidos do RainViewer) apareceria como "sem chuva": melhor avisar erro
+    if (grids.slice(-4).some(G => G.failed)) throw new Error("imagens do radar não carregaram");
     // Movimento: compara a imagem mais nova com as de 10, 20 e 30 min antes e combina os três
     let sdx = 0, sdy = 0, sdt = 0;
     [2, 3, 4].forEach(k => {
@@ -195,7 +197,8 @@ async function runNowcast(attempt = 1) {
   } catch (e) {
     console.error(e);
     // falha de rede passageira: tenta mais uma vez sozinho antes de mostrar o erro
-    if (attempt < 2) { await new Promise(r => setTimeout(r, 3000)); return runNowcast(attempt + 1); }
+    // (o limite do RainViewer é por minuto, então a 2ª tentativa espera mais)
+    if (attempt < 3) { await new Promise(r => setTimeout(r, attempt === 1 ? 3000 : 40000)); return runNowcast(attempt + 1); }
     CITIES.forEach(c => nowcast[c.id] = { error: true });
     radarMotion = null;
   }

@@ -59,7 +59,7 @@ function preloadClimatempo() {
 function initRainViewerMap() {
   if (rv.map) return;
   const c = CITIES.find(x => x.id === selected);
-  rv.map = L.map("rvMap", { zoomControl: true, minZoom: 5 }).setView([c.lat, c.lon], 8);
+  rv.map = L.map("rvMap", { zoomControl: true, minZoom: 3 }).setView([c.lat, c.lon], 8);
   if (focusAll) rv.map.fitBounds(FOCUS.map(x => [x.lat, x.lon]), { padding: [60, 60], maxZoom: 10 });
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 12,
@@ -69,15 +69,41 @@ function initRainViewerMap() {
     .bindTooltip(c.name, { permanent: true, direction: c.lbl || "right", className: "city-tip" }).addTo(rv.map));
 }
 
+// O RainViewer grátis (desde jan/2026) só entrega imagens até o zoom 7, sem previsão própria,
+// e aceita no máximo ~100 pedidos por minuto por IP. Por isso:
+// - cada quadro usa o zoom nativo mais próximo (0 a 7): de longe, poucos tiles; de perto, amplia o zoom 7;
+// - os quadros só entram no mapa quando vão aparecer (não baixa as 13 imagens de uma vez);
+// - mesma URL do cálculo da chuva (0_0), então no zoom 7+ os tiles já vêm do cache do navegador;
+// - tile recusado pelo limite é pedido de novo depois de um tempo.
 async function loadRainViewer() {
   initRainViewerMap();
   const d = await (await fetchWithTimeout("https://api.rainviewer.com/public/weather-maps.json", 15000)).json();
   rv.layers.forEach(l => rv.map.removeLayer(l));
   const past = d.radar.past;                // mais antiga -> mais recente
   rv.times = past.map(p => new Date(p.time * 1000)).reverse(); // índice 0 = mais recente
-  rv.layers = past.map((p, k) => L.tileLayer(`${d.host}${p.path}/256/{z}/{x}/{y}/2/1_1.png`, {
-    opacity: 0, minNativeZoom: 7, maxNativeZoom: 7, maxZoom: 12, zIndex: 10 + k, // o RainViewer grátis só tem zoom 7: reduz/amplia essa imagem
-  }).addTo(rv.map)).reverse();
+  rv.layers = past.map((p, k) => {
+    const l = L.tileLayer(`${d.host}${p.path}/256/{z}/{x}/{y}/2/0_0.png`, {
+      opacity: 0, maxNativeZoom: 7, maxZoom: 12, zIndex: 10 + k, updateWhenIdle: true, keepBuffer: 1,
+    });
+    l.on("tileerror", e => retryTile(e.tile));
+    return l;
+  }).reverse();
+}
+
+// tile que falhou (geralmente o limite de pedidos): tenta de novo em 30 s, até 3 vezes
+function retryTile(img) {
+  const n = +(img.dataset.retry || 0);
+  if (n >= 3) return;
+  img.dataset.retry = n + 1;
+  const base = img.src.split("?")[0];
+  setTimeout(() => { if (img.isConnected) img.src = `${base}?r=${n + 1}`; }, 30000 * (n + 1));
+}
+
+// põe no mapa só o quadro que vai aparecer (k = índice em rv.layers, 0 = mais recente)
+function ensureLayer(k) {
+  const l = rv.layers[k];
+  if (l && !rv.map.hasLayer(l)) l.addTo(rv.map);
+  return l;
 }
 
 // ----- Previsão desenhada no mapa -----
@@ -141,13 +167,16 @@ function showFrame(i) {
     t.innerHTML = `${uIcon("sparkle")} <b>Previsão para ${hhmm(when)}</b> (${fromNow > 0 ? `daqui ~${durTxt(fromNow)}` : "agora"}) · extrapolação do movimento, pode mudar`;
   } else if (rv.layers.length) {
     rv.future.forEach(l => l.setOpacity(0));
+    ensureLayer(frame - 1);
     rv.layers.forEach((l, k) => l.setOpacity(k === frame - 1 ? 0.75 : 0));
     const when = rv.times[frame - 1];
     const newestAge = Math.round((Date.now() - rv.times[0]) / 60000);
     document.getElementById("frameInfo").textContent = `· ${hhmm(when)}`;
     t.className = newestAge > 25 ? "stale" : "";
     t.innerHTML = `${uIcon("clock")} Imagem <b>${atAgo(when)}</b>` +
-      (newestAge > 25 ? ` · ${uIcon("alert")} a imagem mais nova já tem ${newestAge} min` : "");
+      (newestAge > 25 ? ` · ${uIcon("alert")} a imagem mais nova já tem ${newestAge} min` : "") +
+      ((mode === "next" || mode === "all") && !rv.future.length
+        ? ` · sem previsão desenhada agora: pouca chuva ou chuva parada na região (mostrando a imagem mais nova)` : "");
   }
   const s = document.getElementById("frame");
   s.max = n - minFrame();
@@ -168,7 +197,17 @@ function tick() {
   const hold = 2500; // pausa no último quadro (mais recente, ou fim da previsão)
   const delay = frame === minFrame() ? hold : frame === 1 && minFrame() < 1 ? 1200 : per;
   // com a aba em segundo plano a animação não avança (economiza bateria)
-  timer = setTimeout(() => { if (playing) { if (!document.hidden) step(1); tick(); } }, delay);
+  // RainViewer: antes de avançar, espera o próximo quadro terminar de carregar (no máx. ~8 s)
+  timer = setTimeout(function go(waited = 0) {
+    if (!playing) return;
+    const next = frame - 1; // próximo quadro (mais novo); <= 0 é previsão, que não baixa nada
+    if (src === "rv" && next >= 1 && next <= nFrames() && waited < 8000) {
+      const l = ensureLayer(next - 1);
+      if (l && l.isLoading()) { timer = setTimeout(() => go(waited + 300), 300); return; }
+    }
+    if (!document.hidden) step(1);
+    tick();
+  }, delay);
 }
 
 function setPlaying(p) {
