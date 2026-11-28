@@ -6,7 +6,7 @@ async function loadForecast() {
     current: "temperature_2m,precipitation,weather_code,is_day",
     daily: "weather_code,temperature_2m_max,temperature_2m_min",
     minutely_15: "precipitation",
-    hourly: "temperature_2m,precipitation,precipitation_probability,wind_gusts_10m,cape,weather_code",
+    hourly: "temperature_2m,precipitation,precipitation_probability,wind_gusts_10m,cape,weather_code,wind_speed_700hPa,wind_direction_700hPa",
     forecast_days: 5,
     timezone: "America/Sao_Paulo",
   });
@@ -186,7 +186,8 @@ function nowcastHtml(n) {
       <div class="nc-head">${head}</div>
       ${sub.length ? `<div class="nc-sub">${sub.join(" · ")}</div>` : ""}
       <div class="nc-near">Chuva mais próxima: ${near}${spread ? ` · ${spread}` : ""}</div>
-      ${(n.from || radarMotion?.from) ? `<div class="nc-move">${uIcon("compass")} A chuva ${n.from ? "perto daqui " : ""}está andando de <b>${n.from || radarMotion.from}</b> para <b>${toDir(n.from || radarMotion.from)}</b>, a ~${Math.round(n.from ? n.speed : radarMotion.speed)} km/h</div>` : ""}
+      ${n.mov === "vento" && n.from ? `<div class="nc-move">${uIcon("compass")} Pouca chuva no radar para medir o movimento; pelo vento previsto a ~3 km de altura, ela iria de <b>${n.from}</b> para <b>${toDir(n.from)}</b>, a ~${Math.round(n.speed)} km/h</div>`
+        : (n.from || radarMotion?.from) ? `<div class="nc-move">${uIcon("compass")} A chuva ${n.from ? "perto daqui " : ""}está andando de <b>${n.from || radarMotion.from}</b> para <b>${toDir(n.from || radarMotion.from)}</b>, a ~${Math.round(n.from ? n.speed : radarMotion.speed)} km/h</div>` : ""}
       <div class="nc-past muted">${pastTxt} (estimativa do radar)</div>
       ${cellHtml}
     </div>

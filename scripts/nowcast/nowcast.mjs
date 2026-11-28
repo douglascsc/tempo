@@ -20,8 +20,8 @@ const cfg = read("js/config.js");
 const pick = re => { const m = cfg.match(re); if (!m) throw new Error("config.js mudou: " + re); return m[0]; };
 vm.runInThisContext([pick(/const CITIES = \[[\s\S]*?\n\];/), pick(/const RADAR_BOUNDS = \{[^}]*\};/), pick(/const POA_PROXY = "[^"]*";/),
   read("js/radarpoa.js"), read("js/nowcore.js"),
-  "globalThis.__ = { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo };"].join("\n"));
-const { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo } = globalThis.__;
+  "globalThis.__ = { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo, ventoDe };"].join("\n"));
+const { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo, ventoDe } = globalThis.__;
 
 const [estadoPath, outDir] = process.argv.slice(2);
 let estado = {};
@@ -189,7 +189,16 @@ log(`ecos fixos: ${clutPx} pontos ignorados (${clut.n} imagens no mapa)`);
 
 // ----- 4) nowcast, com o método escolhido pelo aprendizado -----
 const metodo = VARIANTES.includes(estado.metodo) ? estado.metodo : METODO_PADRAO;
-const res = computeNowcast(past, CITIES, { metodo, variantes: true });
+// vento previsto a ~3 km de altura em cada cidade (plano B quando o radar não consegue medir o movimento)
+let vento = null;
+try {
+  const q = new URLSearchParams({ latitude: CITIES.map(c => c.lat).join(","), longitude: CITIES.map(c => c.lon).join(","),
+    hourly: "wind_speed_700hPa,wind_direction_700hPa", forecast_days: 2, past_days: 1, timezone: "America/Sao_Paulo" });
+  const r = await fetch("https://api.open-meteo.com/v1/forecast?" + q, { signal: AbortSignal.timeout(15000) });
+  const j = await r.json(), list = Array.isArray(j) ? j : [j];
+  vento = Object.fromEntries(CITIES.map((c, i) => [c.id, ventoDe(list[i] && list[i].hourly, f1.time)]));
+} catch (e) { log("vento previsto indisponível:", e.message); }
+const res = computeNowcast(past, CITIES, { metodo, variantes: true, vento });
 const Tn = res.time;
 log("movimento:", res.motion.from || "parado", Math.round(res.motion.speed), "km/h ·", res.regions.length, "regiões com movimento");
 

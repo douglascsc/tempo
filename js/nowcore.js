@@ -186,10 +186,28 @@ const motionInfo = (m, km) => {
   return { speed, from: m && speed >= 5 ? dirName(Math.atan2(-m.vx, m.vy) * 180 / Math.PI) : null };
 };
 
+// Vento previsto a ~3 km de altura (700 hPa, Open-Meteo) para o horário t (s): { kmh, dir } ou null.
+// h = previsão hora a hora com wind_speed_700hPa e wind_direction_700hPa (horários locais "AAAA-MM-DDTHH:MM")
+function ventoDe(h, t) {
+  if (!h || !h.time || !h.wind_speed_700hPa) return null;
+  let bi = -1, bd = Infinity;
+  h.time.forEach((s, i) => { const d = Math.abs(Date.parse(s + ":00-03:00") / 1000 - t); if (d < bd) { bd = d; bi = i; } });
+  if (bi < 0 || bd > 3 * 3600) return null;
+  const kmh = h.wind_speed_700hPa[bi], dir = h.wind_direction_700hPa[bi];
+  return kmh == null || dir == null ? null : { kmh, dir };
+}
+// vento -> deslocamento em pixels/min (a chuva vai para onde o vento sopra; dir = de onde ele vem)
+function ventoVel(v, km) {
+  if (!v || v.kmh < 5) return null;
+  const para = ((v.dir + 180) % 360) * Math.PI / 180, p = v.kmh / 60 / km;
+  return { vx: Math.sin(para) * p, vy: -Math.cos(para) * p, n: 0, conf: 0 };
+}
+
 // Cálculo completo. past: quadros (mais antigo -> mais recente; de 5 ou de 10 em 10 min).
 // Cada quadro pode trazer .mot: a mesma imagem numa grade mais grossa (~0,9 km), usada só para
 // medir o movimento (mais rápido e igual ao do site); o resto usa a grade do quadro (no robô, ~0,3 km).
-// opts: { metodo: nome do método em uso, variantes: true para calcular a previsão de todos os métodos }
+// opts: { metodo: nome do método em uso, variantes: true para calcular a previsão de todos os métodos,
+//         vento: { idDaCidade: { kmh, dir } } vento previsto, usado só quando o radar não consegue medir }
 // Tudo é relativo ao horário da imagem mais nova; finishCity() ajusta para "agora".
 function computeNowcast(past, cities, opts = {}) {
   const N = past[past.length - 1], geo = N.geo, km = geo.pxKm;
@@ -226,6 +244,8 @@ function computeNowcast(past, cities, opts = {}) {
       if (m) fonte = "região";
     }
     if (!m && glob) { m = glob; fonte = "geral"; }
+    // pouca chuva para medir o movimento: usa o vento previsto a ~3 km de altura
+    if (!m && opts.vento && opts.vento[c.id]) { m = ventoVel(opts.vento[c.id], km); if (m) fonte = "vento"; }
     const vx = m ? m.vx : 0, vy = m ? m.vy : 0, mi = motionInfo(m, km);
     const up = k => [cx - vx * k, cy - vy * k]; // onde está hoje a chuva que chega daqui k min
     // fortalecendo ou enfraquecendo: a chuva que chega em ~15 min, agora x 20 min atrás
@@ -333,4 +353,4 @@ function finishCity(d, ageMin) {
     spread: d.spread, nearKm: d.nearKm, nearDir: d.nearDir, from: d.from, speed: d.speed, mov: d.mov };
 }
 
-if (typeof module !== "undefined") module.exports = { computeNowcast, finishCity, sampleGrid, coneAt, isRain, dbzToMmH, DIRS, dirName, toDir, RAIN_DBZ, MOD_DBZ, CELL_DBZ, VARIANTES, METODO_PADRAO, parseMetodo, descMetodo };
+if (typeof module !== "undefined") module.exports = { ventoDe, ventoVel, computeNowcast, finishCity, sampleGrid, coneAt, isRain, dbzToMmH, DIRS, dirName, toDir, RAIN_DBZ, MOD_DBZ, CELL_DBZ, VARIANTES, METODO_PADRAO, parseMetodo, descMetodo };

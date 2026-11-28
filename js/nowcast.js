@@ -72,6 +72,9 @@ async function serverNowcast() {
   return { src: "poa", ...j };
 }
 
+// vento previsto a ~3 km de altura em cada cidade (da previsão do Open-Meteo já carregada)
+const ventoCidades = t => Object.fromEntries(CITIES.map(c => [c.id, ventoDe(forecasts[c.id] && forecasts[c.id].hourly, t)]));
+
 // Calcula aqui mesmo: radar de POA (se o robô estiver atrasado) ou RainViewer (reserva)
 async function localNowcast() {
   if (POA_PROXY && !poaWarn) {
@@ -84,7 +87,7 @@ async function localNowcast() {
       if (poaStale) throw new Error("imagem mais nova da Climatempo atrasada");
       const past = await poaFrames();
       const age = past.length ? Date.now() / 1000 - past.at(-1).time : 1e9;
-      if (past.length >= 4 && age < POA_MAX_AGE_MIN * 60) return { src: "poa", ...computeNowcast(past, CITIES), latest: past.at(-1) };
+      if (past.length >= 4 && age < POA_MAX_AGE_MIN * 60) return { src: "poa", ...computeNowcast(past, CITIES, { vento: ventoCidades(past.at(-1).time) }), latest: past.at(-1) };
       console.warn(`radar POA: ${past.length} imagens, a mais nova com ${Math.round(age / 60)} min; usando o RainViewer`);
     } catch (e) { console.warn("radar POA falhou; usando o RainViewer", e); }
   }
@@ -94,7 +97,7 @@ async function localNowcast() {
   // tile que não veio (ex.: limite de pedidos do RainViewer) apareceria como "sem chuva": melhor avisar erro
   if (grids.slice(-4).some(G => G.failed)) throw new Error("imagens do radar não carregaram");
   const past = grids.map((G, i) => Object.assign(G, { time: list[i].time }));
-  return { src: "rv", ...computeNowcast(past, CITIES), latest: past.at(-1) };
+  return { src: "rv", ...computeNowcast(past, CITIES, { vento: ventoCidades(past.at(-1).time) }), latest: past.at(-1) };
 }
 
 async function runNowcast(attempt = 1) {
