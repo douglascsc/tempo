@@ -56,11 +56,13 @@ let radarLatest = null;  // imagem mais nova do radar (canvas) para o mini-radar
 let poaWarn = null;      // radar de POA fora do padrão (aviso)
 let poaStale = false;    // radar de POA atrasado na origem (Climatempo)
 let radarScore = null;   // acerto da previsão nos últimos dias (calculado pelo robô)
+let radarLearn = null;   // aprendizado e ecos fixos (calculados pelo robô)
 
 // Resultado do robô do GitHub (scripts/nowcast), repassado pelo Worker: o celular não precisa calcular
 async function serverNowcast() {
   const j = await (await fetchWithTimeout(`${POA_PROXY}nowcast?t=${Math.floor(Date.now() / 60000)}`, 10000)).json();
   radarScore = j.acerto || null;
+  radarLearn = j.metodo ? { metodo: j.metodo, clutter: j.clutter } : null;
   if (j.status === "formato") { poaWarn = j.motivo || "imagem fora do padrão"; return null; }
   poaWarn = null;
   const age = Date.now() / 1000 - (j.time || 0);
@@ -209,11 +211,17 @@ function renderScore() {
   const el = document.getElementById("radarScore");
   if (!el) return;
   const s = radarScore;
+  // aprendizado: método em uso e quanto falta para o robô começar a escolher sozinho
+  const L = radarLearn, lm = L && L.metodo;
+  const learn = lm ? `<div class="muted">${uIcon("sparkle")} Método em uso: ${lm.desc}` +
+    (lm.chuvas < lm.min ? ` · aprendendo (${lm.chuvas} de ${lm.min} chuvas para começar a escolher sozinho)` : lm.nota != null ? ` · nota ${Math.round(lm.nota)} de 100` : "") +
+    (lm.hist && lm.hist.length ? ` · última troca: ${new Date(lm.hist.at(-1).t * 1000).toLocaleDateString("pt-BR")}` : "") +
+    (L.clutter && L.clutter.imagens >= L.clutter.min ? ` · ${L.clutter.pontos} ecos fixos ignorados` : "") + `</div>` : "";
   const tot = s ? s.blocos.reduce((a, b) => a + b.hits + b.misses, 0) : 0;
-  if (!s || tot < 5) { el.innerHTML = s ? `${uIcon("info")} Acerto da previsão: ainda juntando dados${s.dias ? ` (${s.dias} ${s.dias > 1 ? "dias" : "dia"})` : ""}` : ""; return; }
+  if (!s || tot < 5) { el.innerHTML = (s ? `${uIcon("info")} Acerto da previsão: ainda juntando dados${s.dias ? ` (${s.dias} ${s.dias > 1 ? "dias" : "dia"})` : ""}` : "") + learn; return; }
   const pct = (a, b) => (b ? `${Math.round(a / b * 100)}%` : "–");
   const lbl = ["0–30", "30–60", "60–90", "90–120"];
   el.innerHTML = `${uIcon("info")} <b>Acerto da previsão</b> (últimos ${s.dias} dias, todas as cidades): quando choveu, foi avisado ` +
     s.blocos.map((b, i) => `${pct(b.hits, b.hits + b.misses)} <span class="muted">(${lbl[i]} min)</span>`).join(" · ") +
-    ` · avisos que não se confirmaram: ${pct(s.blocos[0].fa, s.blocos[0].hits + s.blocos[0].fa)} <span class="muted">(0–30 min)</span>`;
+    ` · avisos que não se confirmaram: ${pct(s.blocos[0].fa, s.blocos[0].hits + s.blocos[0].fa)} <span class="muted">(0–30 min)</span>` + learn;
 }

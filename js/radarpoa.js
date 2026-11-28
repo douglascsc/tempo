@@ -16,18 +16,21 @@ const POA_DBZ_INI = [0, 3, 6, 9, 12, 15, 19, 22, 25, 28, 31, 34, 38, 41, 44, 47,
 const POA_DBZ = new Map(POA_PAL.map((h, k) => [parseInt(h, 16), POA_DBZ_INI[k]]));
 const POA_DOT = 0xff0000; // bolinhas das cidades desenhadas na imagem (não são chuva)
 const POA_LAND = [0xec, 0xe5, 0xc3]; // cor do continente
-const POA_FRAMES = [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23]; // 1 a cada 10 min, ~2 h
+const POA_FRAMES = [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23]; // navegador: 1 a cada 10 min, ~2 h
+const POA_FRAMES_ROBO = Array.from({ length: 24 }, (_, i) => i + 1); // robô: todas (1 a cada 5 min)
 
 // imagem (pixels) <-> lat/lon: a imagem é lat/lon simples (RADAR_BOUNDS)
 const poaB = RADAR_BOUNDS, poaDX = poaB.east - poaB.west, poaDY = poaB.north - poaB.south;
-const POA_GEO = {
-  W: Math.floor((POA_IMG.x1 - POA_IMG.x0 + 1) / POA_DS), H: Math.floor((POA_IMG.y1 - POA_IMG.y0 + 1) / POA_DS),
-  x: lon => ((lon - poaB.west) / poaDX * POA_IMG.W - POA_IMG.x0) / POA_DS,
-  y: lat => ((poaB.north - lat) / poaDY * POA_IMG.H - POA_IMG.y0) / POA_DS,
-  lon: x => poaB.west + (POA_IMG.x0 + x * POA_DS) / POA_IMG.W * poaDX,
-  lat: y => poaB.north - (POA_IMG.y0 + y * POA_DS) / POA_IMG.H * poaDY,
-  pxKm: poaDY / POA_IMG.H * POA_DS * 111.2, // ~0,9 km
-};
+// ds = quantos pixels da imagem viram 1 da grade (1 = ~0,3 km; 3 = ~0,9 km)
+const poaGeo = ds => ({
+  ds, W: Math.floor((POA_IMG.x1 - POA_IMG.x0 + 1) / ds), H: Math.floor((POA_IMG.y1 - POA_IMG.y0 + 1) / ds),
+  x: lon => ((lon - poaB.west) / poaDX * POA_IMG.W - POA_IMG.x0) / ds,
+  y: lat => ((poaB.north - lat) / poaDY * POA_IMG.H - POA_IMG.y0) / ds,
+  lon: x => poaB.west + (POA_IMG.x0 + x * ds) / POA_IMG.W * poaDX,
+  lat: y => poaB.north - (POA_IMG.y0 + y * ds) / POA_IMG.H * poaDY,
+  pxKm: poaDY / POA_IMG.H * ds * 111.2,
+});
+const POA_GEO = poaGeo(POA_DS); // navegador: ~0,9 km
 
 // ----- Horário escrito na imagem ("28/11/2026 13:05:00"): lê os dígitos comparando com modelos -----
 // modelos: dígitos da fonte DejaVu Sans (a mesma da imagem), 8 x 12 tons de cinza + largura/altura
@@ -80,13 +83,13 @@ function poaTime(px, W, anyDate) {
 }
 
 // ----- Uma imagem -> grade de dBZ (px = pixels RGBA, W = largura) -----
-function poaGrid(px, W) {
-  const G = POA_GEO, g = new Uint8Array(G.W * G.H), dots = [];
+function poaGrid(px, W, ds = POA_DS) {
+  const G = ds === POA_DS ? POA_GEO : poaGeo(ds), g = new Uint8Array(G.W * G.H), dots = [];
   const { x0, y0, legX, legY } = POA_IMG;
   for (let gy = 0; gy < G.H; gy++) for (let gx = 0; gx < G.W; gx++) {
     let v = 0;
-    for (let j = 0; j < POA_DS; j++) for (let i = 0; i < POA_DS; i++) {
-      const x = x0 + gx * POA_DS + i, y = y0 + gy * POA_DS + j;
+    for (let j = 0; j < ds; j++) for (let i = 0; i < ds; i++) {
+      const x = x0 + gx * ds + i, y = y0 + gy * ds + j;
       if (x >= legX && y >= legY) continue; // legenda (tem a escala de cores!)
       const k = (y * W + x) * 4, c = (px[k] << 16) | (px[k + 1] << 8) | px[k + 2];
       if (c === POA_DOT) { dots.push(gy * G.W + gx); continue; }
@@ -94,9 +97,21 @@ function poaGrid(px, W) {
     }
     g[gy * G.W + gx] = v;
   }
-  // em volta das bolinhas das cidades o contorno pode cair numa cor da escala: zera
-  for (const p of dots) for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) {
+  // em volta das bolinhas das cidades o contorno pode cair numa cor da escala: zera (~2,7 km)
+  const rd = Math.round(2.7 / G.pxKm);
+  for (const p of dots) for (let j = -rd; j <= rd; j++) for (let i = -rd; i <= rd; i++) {
     const q = p + j * G.W + i; if (q >= 0 && q < g.length) g[q] = 0;
+  }
+  return { g, W: G.W, H: G.H, geo: G };
+}
+
+// Grade grossa a partir de uma fina (maior valor de cada bloco f x f), mesma área
+function poaCoarse(F, f) {
+  const G = poaGeo(F.geo.ds * f), g = new Uint8Array(G.W * G.H);
+  for (let y = 0; y < G.H; y++) for (let x = 0; x < G.W; x++) {
+    let v = 0;
+    for (let j = 0; j < f; j++) { const row = (y * f + j) * F.W + x * f; for (let i = 0; i < f; i++) { const w = F.g[row + i]; if (w > v) v = w; } }
+    g[y * G.W + x] = v;
   }
   return { g, W: G.W, H: G.H, geo: G };
 }
@@ -185,4 +200,4 @@ async function poaFrames() {
   return out.filter(f => f && f.time && !seen.has(f.time) && seen.add(f.time)).sort((a, b) => a.time - b.time);
 }
 
-if (typeof module !== "undefined") module.exports = { poaGrid, poaTime, poaCheck, POA_GEO, POA_FRAMES };
+if (typeof module !== "undefined") module.exports = { poaGrid, poaCoarse, poaGeo, poaTime, poaCheck, POA_GEO, POA_FRAMES, POA_FRAMES_ROBO };

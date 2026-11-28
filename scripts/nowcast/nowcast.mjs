@@ -1,8 +1,11 @@
-// Robô do nowcast (roda no GitHub Actions a cada 5 min)
-// 1. baixa as imagens do radar de POA (Climatempo), 1 a cada 10 min, últimas ~2 h
+// Robô do nowcast (roda no GitHub Actions a cada 5 min, disparado pelo Worker da Cloudflare)
+// 1. baixa as 24 imagens do radar de POA (Climatempo), 1 a cada 5 min, últimas ~2 h
 // 2. confere se a imagem continua no formato esperado
-// 3. calcula a chuva prevista para cada cidade (mesmo código do site: js/nowcore.js)
-// 4. compara previsões antigas com o que o radar mostrou depois (acerto)
+// 3. grade fina (~0,3 km) para a chuva e grossa (~0,9 km) para o movimento
+// 4. mapa de ecos fixos: pontos que aparecem isolados no mesmo lugar em muitas imagens são ignorados
+// 5. calcula a chuva prevista para cada cidade (mesmo código do site: js/nowcore.js)
+// 6. compara previsões antigas com o que o radar mostrou depois (acerto)
+// 7. aprendizado: roda 24 métodos juntos e passa a usar o que acerta mais
 // Saída: nowcast.json (lido pelo site, via Worker) e estado.json (memória do robô)
 // Uso: node nowcast.mjs estado-anterior.json pasta-de-saida
 import fs from "node:fs";
@@ -17,8 +20,8 @@ const cfg = read("js/config.js");
 const pick = re => { const m = cfg.match(re); if (!m) throw new Error("config.js mudou: " + re); return m[0]; };
 vm.runInThisContext([pick(/const CITIES = \[[\s\S]*?\n\];/), pick(/const RADAR_BOUNDS = \{[^}]*\};/), pick(/const POA_PROXY = "[^"]*";/),
   read("js/radarpoa.js"), read("js/nowcore.js"),
-  "globalThis.__ = { CITIES, POA_PROXY, poaGrid, poaTime, poaCheck, POA_FRAMES, computeNowcast, finishCity, coneAt, isRain };"].join("\n"));
-const { CITIES, POA_PROXY, poaGrid, poaTime, poaCheck, POA_FRAMES, computeNowcast, finishCity, coneAt, isRain } = globalThis.__;
+  "globalThis.__ = { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo };"].join("\n"));
+const { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo } = globalThis.__;
 
 const [estadoPath, outDir] = process.argv.slice(2);
 let estado = {};
@@ -42,7 +45,59 @@ async function getPng(n) {
     } catch (e) { if (i === 2) throw e; await new Promise(r => setTimeout(r, 3000)); }
   }
 }
-const frameOf = png => { const t = poaTime(png.data, png.width); return t && { time: t / 1000, ...poaGrid(png.data, png.width) }; };
+// grade fina (1 pixel da imagem = ~0,3 km) para a chuva; grossa (3 x 3 = ~0,9 km) para o movimento
+const frameOf = png => {
+  const t = poaTime(png.data, png.width);
+  if (!t) return null;
+  const F = { time: t / 1000, ...poaGrid(png.data, png.width, 1) };
+  F.mot = poaCoarse(F, 3);
+  return F;
+};
+
+// ----- mapa de ecos fixos (na grade grossa) -----
+// Média móvel (~300 imagens, ~1 dia) de "eco isolado": pixel com chuva e quase nada em volta (~11 km).
+// Chuva de verdade não fica parada isolada no mesmo ponto por horas; eco fixo fica.
+// Guardado só onde a média passa de 0,05% (quase tudo é zero), em centésimos de milésimo (100000 = 100%).
+const CLUT_MIN_IMAGENS = 150, CLUT_LIMIAR = 0.25, CLUT_ALFA = 1 / 300;
+function updateClutter(clut, M) {
+  const { g, W, H } = M, k = Math.round(5.5 / M.geo.pxKm), n = 2 * k + 1;
+  const I = new Float32Array((W + 1) * (H + 1)); // soma acumulada de "tem chuva"
+  for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += g[y * W + x] >= 15 ? 1 : 0; I[(y + 1) * (W + 1) + x + 1] = I[y * (W + 1) + x + 1] + row; } }
+  const box = (x0, y0, x1, y1) => I[y1 * (W + 1) + x1] - I[y0 * (W + 1) + x1] - I[y1 * (W + 1) + x0] + I[y0 * (W + 1) + x0];
+  const c = {};
+  for (const [i, v] of Object.entries(clut.c || {})) c[i] = Math.floor(v * (1 - CLUT_ALFA)); // todos decaem
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x; if (g[i] < 15) continue;
+    const viz = box(Math.max(0, x - k), Math.max(0, y - k), Math.min(W, x + k + 1), Math.min(H, y + k + 1));
+    if (viz <= 5) c[i] = (c[i] || 0) + Math.round(1e5 * CLUT_ALFA); // isolado
+  }
+  for (const i of Object.keys(c)) if (c[i] < 50) delete c[i];
+  return { n: (clut.n || 0) + 1, c };
+}
+// zera os ecos fixos na grade grossa e no bloco correspondente da grade fina
+function applyClutter(clut, frames) {
+  if ((clut.n || 0) < CLUT_MIN_IMAGENS) return 0;
+  const cells = Object.entries(clut.c || {}).filter(([, v]) => v / 1e5 > CLUT_LIMIAR).map(([i]) => +i);
+  for (const F of frames) for (const i of cells) {
+    const M = F.mot, x = i % M.W, y = Math.floor(i / M.W);
+    M.g[i] = 0;
+    for (let j = 0; j < 3; j++) for (let q = 0; q < 3; q++) F.g[(y * 3 + j) * F.W + x * 3 + q] = 0;
+  }
+  return cells.length;
+}
+
+// ----- aprendizado: nota de cada método (chuva na cidade em até 60 min), últimos 21 dias -----
+const MIN_CHUVAS_TROCA = 15, MARGEM_TROCA = 3;
+function ranking(dias21) {
+  const tot = {};
+  for (const d of Object.values(dias21)) for (const [v, c] of Object.entries(d)) {
+    if (!VARIANTES.includes(v)) continue;
+    const a = tot[v] ||= [0, 0, 0, 0]; for (let i = 0; i < 4; i++) a[i] += c[i];
+  }
+  const rk = Object.entries(tot).map(([v, c]) => { const den = c[0] + c[1] + c[2]; return [v, den ? Math.round(1000 * c[0] / den) / 10 : 0, c[0], c[1], c[2]]; });
+  rk.sort((a, b) => b[1] - a[1] || (a[0] !== METODO_PADRAO) - (b[0] !== METODO_PADRAO));
+  return { rk, chuvas: Math.max(0, ...Object.values(tot).map(c => c[0] + c[2])) };
+}
 
 function save(nowcast, est) {
   fs.writeFileSync(path.join(outDir, "nowcast.json"), JSON.stringify(nowcast));
@@ -75,7 +130,7 @@ if (estado.last === f1.time && estado.status === "ok") { log("sem imagem nova, n
 
 // ----- 2) demais imagens (4 de cada vez) -----
 const frames = [f1];
-const rest = POA_FRAMES.filter(n => n !== 1);
+const rest = POA_FRAMES_ROBO.filter(n => n !== 1);
 for (let i = 0; i < rest.length; i += 4) {
   const part = await Promise.all(rest.slice(i, i + 4).map(n => getPng(n).then(frameOf).catch(e => { log("imagem", n, e.message); return null; })));
   frames.push(...part.filter(Boolean));
@@ -85,15 +140,20 @@ const past = frames.filter(f => !seen.has(f.time) && seen.add(f.time)).sort((a, 
 log(`${past.length} imagens: ${past.map(f => new Date(f.time * 1000).toISOString().slice(11, 16)).join(" ")}`);
 if (past.length < 4) throw new Error("imagens insuficientes");
 
-// ----- 3) nowcast -----
-const res = computeNowcast(past, CITIES);
+// ----- 3) ecos fixos: atualiza com a imagem mais nova (antes de zerar) e aplica em todas -----
+const clut = updateClutter(estado.clut || {}, past[past.length - 1].mot);
+const clutPx = applyClutter(clut, past);
+log(`ecos fixos: ${clutPx} pontos ignorados (${clut.n} imagens no mapa)`);
+
+// ----- 4) nowcast, com o método escolhido pelo aprendizado -----
+const metodo = VARIANTES.includes(estado.metodo) ? estado.metodo : METODO_PADRAO;
+const res = computeNowcast(past, CITIES, { metodo, variantes: true });
 const Tn = res.time;
 log("movimento:", res.motion.from || "parado", Math.round(res.motion.speed), "km/h ·", res.regions.length, "regiões com movimento");
 
 // ----- 4) acerto das previsões antigas -----
 const dias = estado.dias || {};
 const pend = (estado.pend || []).filter(p => p.t > Tn - 3 * 3600);
-const G = past[past.length - 1].geo;
 for (const p of pend) for (let b = 0; b < 4; b++) {
   if (p.done[b] || Tn < p.t + 30 * 60 * (b + 1)) continue;
   p.done[b] = 1;
@@ -104,7 +164,7 @@ for (const p of pend) for (let b = 0; b < 4; b++) {
     const pr = p.p[c.id]?.[b];
     if (pr == null) continue;
     // choveu na cidade? mesma regra do aviso (chuva fraca só se cobrir a área mínima)
-    const obs = win.some(f => { const k = coneAt(f, G.x(c.lon), G.y(c.lat), null, 0, G.pxKm); return k && isRain(k[0], k[1], G.pxKm); });
+    const obs = win.some(f => { const k = coneAt(f, f.geo.x(c.lon), f.geo.y(c.lat), null, 0, f.geo.pxKm); return k && isRain(k[0], k[1], f.geo.pxKm); });
     day[b][pr ? (obs ? 0 : 2) : (obs ? 1 : 3)]++; // acerto, chuva não avisada, alarme falso, seco certo
   }
 }
@@ -115,7 +175,46 @@ pendOut.push({ t: Tn, done: [0, 0, 0, 0], p: Object.fromEntries(CITIES.map(c => 
 })) });
 for (const k of Object.keys(dias).sort().slice(0, -30)) delete dias[k]; // guarda 30 dias
 
+// ----- 5) aprendizado: confere cada método 60 min depois -----
+const lv = estado.lv || {};
+const lvDias = lv.dias || {};
+const lvPend = [];
+for (const p of lv.pend || []) {
+  if (p.t < Tn - 2 * 3600) continue;                     // sem imagens suficientes para conferir
+  if (Tn < p.t + 3600 + 60) { lvPend.push(p); continue; } // ainda dentro do prazo
+  const win = past.filter(f => f.time > p.t && f.time <= p.t + 3600);
+  if (win.length < 6) continue;
+  const day = lvDias[dayOf(p.t)] ||= {};
+  for (const [cid, bits] of Object.entries(p.p)) {
+    const c = CITIES.find(x => x.id === cid); if (!c) continue;
+    const obs = win.some(f => { const k = coneAt(f, f.geo.x(c.lon), f.geo.y(c.lat), null, 0, f.geo.pxKm); return k && isRain(k[0], k[1], f.geo.pxKm); });
+    VARIANTES.forEach((v, i) => {
+      const pr = bits[i] === "1", a = day[v] ||= [0, 0, 0, 0];
+      a[pr && obs ? 0 : pr ? 1 : obs ? 2 : 3]++; // acerto, alarme falso, chuva perdida, seco certo
+    });
+  }
+}
+// previsões desta imagem (cidades onde ainda não chove)
+lvPend.push({ t: Tn, p: Object.fromEntries(CITIES.filter(c => res.cities[c.id].pv && !res.cities[c.id].ok[0]).map(c => [c.id, res.cities[c.id].pv])) });
+for (const c of CITIES) delete res.cities[c.id].pv; // não vai para o site
+for (const k of Object.keys(lvDias).sort().slice(0, -31)) delete lvDias[k];
+const lim21 = dayOf(Tn - 21 * 86400);
+const { rk, chuvas } = ranking(Object.fromEntries(Object.entries(lvDias).filter(([d]) => d >= lim21)));
+const notas = Object.fromEntries(rk.map(r => [r[0], r[1]]));
+let novo = metodo;
+const hist = estado.metodo_hist || [];
+if (rk.length && chuvas >= MIN_CHUVAS_TROCA && rk[0][0] !== metodo && rk[0][1] >= (notas[metodo] || 0) + MARGEM_TROCA) {
+  novo = rk[0][0];
+  hist.push({ t: Tn, de: metodo, para: novo, nota_de: notas[metodo] || 0, nota_para: rk[0][1], chuvas });
+  log("aprendizado: troca de", metodo, "para", novo);
+}
+const infoMetodo = { ativo: metodo, desc: descMetodo(metodo), nota: notas[metodo] ?? null, chuvas, min: MIN_CHUVAS_TROCA,
+  proximo: novo !== metodo ? novo : null,
+  top: rk.slice(0, 3).map(r => [...r, descMetodo(r[0])]),
+  hist: hist.slice(-3).map(x => ({ ...x, desc_de: descMetodo(x.de), desc_para: descMetodo(x.para) })) };
+
 const acerto = scoreSummary(dias);
-save({ v: 1, status: "ok", gerado: new Date(now).toISOString(), ...res, acerto },
-  { last: Tn, status: "ok", pend: pendOut, dias });
+save({ v: 1, status: "ok", gerado: new Date(now).toISOString(), ...res, acerto, metodo: infoMetodo,
+  clutter: { pontos: clutPx, imagens: clut.n, min: CLUT_MIN_IMAGENS } },
+  { last: Tn, status: "ok", pend: pendOut, dias, clut, lv: { pend: lvPend, dias: lvDias }, metodo: novo, metodo_hist: hist.slice(-10) });
 log("ok · acerto 0–30 min:", JSON.stringify(acerto.blocos[0]));
