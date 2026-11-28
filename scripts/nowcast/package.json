@@ -1,0 +1,7 @@
+{
+  "name": "nowcast-radar-poa",
+  "private": true,
+  "type": "module",
+  "description": "Robô que calcula o nowcast do radar de POA a cada 5 min (GitHub Actions)",
+  "dependencies": { "pngjs": "^7.0.0" }
+}
