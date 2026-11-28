@@ -14,6 +14,11 @@ const CITIES = [
 // Área coberta pela imagem do radar (projeção lat/lon simples)
 const RADAR_BOUNDS = { west: -54.30, east: -48.10, north: -28.21, south: -31.97 };
 const RADAR_URL = i => `https://statics.climatempo.com.br/radar_poa/pngs/latest/radar_poa_${i}.png`;
+// Intermediário que libera as imagens da Climatempo para o site ler (código em worker/radar-poa.js).
+// Com ele, os cálculos de chuva usam o radar de POA; vazio ou fora do ar: usa o RainViewer.
+const POA_PROXY = "https://radar-poa.carvalhodouglascc.workers.dev/";
+const POA_MAX_AGE_MIN = 30;        // imagem de POA mais velha que isso: cálculos passam para o RainViewer
+const RADAR_URL_PROXY = i => `${POA_PROXY}?n=${i}`;
 const RADAR_FRAMES = 24;           // 1 = mais recente, 24 = mais antiga (1 quadro a cada 5 min)
 const REFRESH_MS = 5 * 60 * 1000;  // 5 minutos (mesmo ritmo do radar)
 
@@ -44,8 +49,8 @@ const IS_PHONE = matchMedia("(max-width: 600px)").matches;
 const REDUCED_MOTION = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // fetch com tempo limite: uma fonte lenta não pode travar a página
-async function fetchWithTimeout(url, ms = 20000) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(ms) });
+async function fetchWithTimeout(url, ms = 20000, opts = {}) {
+  const res = await fetch(url, { ...opts, signal: AbortSignal.timeout(ms) });
   if (!res.ok) throw new Error(`${new URL(url).host} respondeu ${res.status}`);
   return res;
 }
@@ -60,7 +65,7 @@ const SRC = {
   inmet: '<a href="https://alertas2.inmet.gov.br/" target="_blank" rel="noopener">INMET</a>',
 };
 // dados mais velhos que isso ganham o selo "atrasado"
-const RADAR_STALE_MIN = 30;  // radar RainViewer (imagens novas a cada 10 min)
+const RADAR_STALE_MIN = 30;  // radar usado nos cálculos (POA a cada 5 min, RainViewer a cada 10 min)
 const RIVER_STALE_H = 3;     // ANA (Campo Bom costuma chegar com 1–2 h de atraso)
 const srcLine = html => `<div class="src-line">${uIcon("info")} <b>Fonte:</b> ${html}</div>`;
 

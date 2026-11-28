@@ -228,7 +228,7 @@ function renderCards() {
     </div>
     ${nowcastHtml(nowcast[c.id])}
     ${srcLine(`mini-radar: radar de Porto Alegre, imagem da ${SRC.ct} (horário embaixo dele) ·
-      chuva nas próximas 2 h, distâncias, mm e direção: radar ${SRC.rv}${radarMotion ? ` (imagem às ${hhmm(radarMotion.time)})` : ""}, mm são estimativa ·
+      chuva nas próximas 2 h, distâncias, mm e direção: ${radarMotion?.src === "rv" ? `radar ${SRC.rv}${POA_PROXY ? " (radar de POA indisponível no momento)" : ""}` : `radar de Porto Alegre (${SRC.ct})`}${radarMotion ? ` (imagem às ${hhmm(radarMotion.time)})` : ""}, mm são estimativa ·
       máx/mín: previsão do tempo ${SRC.om} · cores: Defesa Civil · avisos: ${SRC.inmet}`)}
   </article>`;
   ctCrop(box.querySelector(".ct-mini"), c);

@@ -1,12 +1,15 @@
-// ===================== Nowcast pelo radar (RainViewer) =====================
-// Lê os pixels das imagens do radar (zoom 7, ~1 km por pixel), converte cor -> dBZ,
-// estima o deslocamento da chuva entre duas imagens e extrapola para a próxima hora.
+// ===================== Nowcast pelo radar =====================
+// Fonte principal: radar de Porto Alegre (Climatempo, js/radarpoa.js). Reserva: RainViewer.
+// Lê os pixels das imagens do radar (~1 km por pixel), converte cor -> dBZ,
+// estima o deslocamento da chuva entre duas imagens e extrapola para as próximas 2 h.
 const RV_COLORS = {15:"88ddee",16:"6cd1eb",17:"51c5e8",18:"36bae5",19:"1baee2",20:"00a3e0",21:"009ad5",22:"0091ca",23:"0088bf",24:"007fb4",25:"0077aa",26:"0070a3",27:"00699c",28:"006295",29:"005b8e",30:"005588",31:"005180",32:"004e78",33:"004a70",34:"004768",35:"ffee00",36:"ffe000",37:"ffd200",38:"ffc500",39:"ffb700",40:"ffaa00",41:"ff9f00",42:"ff9500",43:"ff8b00",44:"ff8100",45:"ff4400",46:"f23600",47:"e62800",48:"d91b00",49:"cd0d00",50:"c10000",51:"a80000",52:"8f0000",53:"760000",54:"5d0000",55:"ffaaff",56:"ff9fff",57:"ff95ff",58:"ff8bff",59:"ff81ff",60:"ff77ff",61:"ff6cff",62:"ff62ff",63:"ff58ff",64:"ff4eff",65:"ffffff"};
 const COLOR_DBZ = new Map(Object.entries(RV_COLORS).map(([d, h]) => [parseInt(h, 16), +d]));
 const Z = 7, TILE = 256, WORLD = TILE * 2 ** Z;
 const NC_BOX = { west: -52.6, east: -48.8, north: -28.4, south: -31.3 }; // área analisada
 const lonToX = lon => (lon + 180) / 360 * WORLD;
 const latToY = lat => { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * WORLD; };
+const xToLon = x => x / WORLD * 360 - 180;
+const yToLat = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / WORLD))) * 180 / Math.PI;
 const PX_KM = 40075 * Math.cos(29.8 * Math.PI / 180) / WORLD; // ~1,06 km por pixel
 const DIRS = ["norte", "nordeste", "leste", "sudeste", "sul", "sudoeste", "oeste", "noroeste"];
 // direção para onde a chuva vai (oposta à de onde vem)
@@ -35,7 +38,9 @@ async function radarGrid(host, path) {
     if (px[i + 3] < 250) continue; // tons translúcidos = abaixo de 15 dBZ
     g[j] = COLOR_DBZ.get((px[i] << 16) | (px[i + 1] << 8) | px[i + 2]) || 0;
   }
-  return { g, W, H, ox: x0 * TILE, oy: y0 * TILE, cv, failed };
+  const ox = x0 * TILE, oy = y0 * TILE;
+  const geo = { x: lon => lonToX(lon) - ox, y: lat => latToY(lat) - oy, lon: x => xToLon(x + ox), lat: y => yToLat(y + oy), pxKm: PX_KM };
+  return { g, W, H, ox, oy, cv, failed, geo };
 }
 
 // Procura o deslocamento (em pixels) que melhor leva a imagem antiga até a nova
@@ -91,14 +96,30 @@ function rainMean(G, x, y, r) {
   return { mean: n ? s / n : 0, n };
 }
 
+// Quadros das últimas ~2 h (mais antigo -> mais recente), cada um com .time (s) e a grade.
+// Tenta o radar de POA; se não houver intermediário, falhar ou estiver atrasado, usa o RainViewer.
+async function radarFrames() {
+  if (POA_PROXY) {
+    try {
+      const past = await poaFrames();
+      const age = past.length ? Date.now() / 1000 - past.at(-1).time : 1e9;
+      if (past.length >= 4 && age < POA_MAX_AGE_MIN * 60) return { src: "poa", past };
+      console.warn(`radar POA: ${past.length} imagens, a mais nova com ${Math.round(age / 60)} min; usando o RainViewer`);
+    } catch (e) { console.warn("radar POA falhou; usando o RainViewer", e); }
+  }
+  const d = await (await fetchWithTimeout("https://api.rainviewer.com/public/weather-maps.json", 15000)).json();
+  const list = d.radar.past.slice(-13);         // até 2 h de imagens (1 a cada 10 min)
+  const grids = await Promise.all(list.map(f => radarGrid(d.host, f.path)));
+  // tile que não veio (ex.: limite de pedidos do RainViewer) apareceria como "sem chuva": melhor avisar erro
+  if (grids.slice(-4).some(G => G.failed)) throw new Error("imagens do radar não carregaram");
+  return { src: "rv", past: grids.map((G, i) => Object.assign(G, { time: list[i].time })) };
+}
+
 async function runNowcast(attempt = 1) {
   try {
-    const d = await (await fetchWithTimeout("https://api.rainviewer.com/public/weather-maps.json", 15000)).json();
-    const past = d.radar.past.slice(-13);         // até 2 h de imagens (1 a cada 10 min)
-    const grids = await Promise.all(past.map(f => radarGrid(d.host, f.path)));
-    const N = grids[grids.length - 1], newF = past[past.length - 1];
-    // tile que não veio (ex.: limite de pedidos do RainViewer) apareceria como "sem chuva": melhor avisar erro
-    if (grids.slice(-4).some(G => G.failed)) throw new Error("imagens do radar não carregaram");
+    const { src: rsrc, past } = await radarFrames();
+    const grids = past;
+    const N = grids[grids.length - 1], newF = past[past.length - 1], geo = N.geo, km = geo.pxKm;
     // Movimento: compara a imagem mais nova com as de 10, 20 e 30 min antes e combina os três
     let sdx = 0, sdy = 0, sdt = 0;
     [2, 3, 4].forEach(k => {
@@ -108,20 +129,26 @@ async function runNowcast(attempt = 1) {
     });
     const shift = sdt > 0;
     const vx = shift ? sdx / sdt : 0, vy = shift ? sdy / sdt : 0; // pixels por minuto
-    const speed = Math.hypot(vx, vy) * PX_KM * 60;
+    const speed = Math.hypot(vx, vy) * km * 60;
     const ageMin = Math.max(0, Math.round((Date.now() / 1000 - newF.time) / 60));
-    radarMotion = { time: new Date(newF.time * 1000), ageMin, speed,
+    radarMotion = { src: rsrc, time: new Date(newF.time * 1000), ageMin, speed,
       from: shift && speed >= 5 ? dirName(Math.atan2(-vx, vy) * 180 / Math.PI) : null };
     radarVec = shift && speed >= 5 ? { vx, vy } : null;
-    radarLatest = { cv: N.cv, ox: N.ox, oy: N.oy };
-    rvFuture = shift ? { url: N.cv.toDataURL(), ox: N.ox, oy: N.oy, W: N.W, H: N.H, vx, vy,
-      t0: newF.time * 1000, speed, from: radarMotion.from } : null;
+    radarLatest = rsrc === "rv" ? { cv: N.cv, ox: N.ox, oy: N.oy } : null;
+    // previsão desenhada: imagem da chuva + quanto ela anda (graus por minuto)
+    const mx = N.W / 2, my = N.H / 2;
+    const dlon = vx * (geo.lon(mx + 1) - geo.lon(mx)), dlat = vy * (geo.lat(my + 1) - geo.lat(my));
+    const img = rsrc === "poa"
+      ? N.images && { url: N.images.rain, base: N.images.base, bounds: RADAR_BOUNDS, ct: true }
+      : { url: N.cv.toDataURL(), bounds: { north: geo.lat(0), south: geo.lat(N.H), west: geo.lon(0), east: geo.lon(N.W) } };
+    rvFuture = shift && img ? { ...img, dlon, dlat, t0: newF.time * 1000, speed, from: radarMotion.from, src: rsrc } : null;
     buildFuture();
+    refreshCtFuture();
 
-    const R50 = Math.round(50 / PX_KM); // 50 km em pixels
+    const R50 = Math.round(50 / km); // 50 km em pixels
     const i20 = Math.max(0, past.length - 3), dt20 = (newF.time - past[i20].time) / 60;
     CITIES.forEach(c => {
-      const cx = lonToX(c.lon) - N.ox, cy = latToY(c.lat) - N.oy;
+      const cx = geo.x(c.lon), cy = geo.y(c.lat);
       const up = k => [cx - vx * k, cy - vy * k]; // onde está hoje a chuva que chega daqui k min
 
       // 1) próximas 2 h minuto a minuto: 4 blocos de 30 min, início, fim e mm
@@ -169,7 +196,7 @@ async function runNowcast(attempt = 1) {
 
       // 2) chuva mais próxima, 5) célula forte (≥ 45 dBZ) até 50 km e 9) chuva espalhada ou isolada
       let best = null, cell = null, wet = 0, tot = 0;
-      const R = 113; // ~120 km
+      const R = Math.round(120 / km); // ~120 km
       for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) {
         const X = Math.round(cx) + i, Y = Math.round(cy) + j;
         if (X < 0 || Y < 0 || X >= N.W || Y >= N.H) continue;
@@ -183,7 +210,7 @@ async function runNowcast(attempt = 1) {
         }
       }
       if (cell) { // chega à cidade? procura quando a parte forte passa sobre ela
-        cell.km = cell.dist * PX_KM;
+        cell.km = cell.dist * km;
         cell.dir = dirName(Math.atan2(cell.i, -cell.j) * 180 / Math.PI);
         cell.eta = null;
         for (let t = 0; t < 90; t++) { const [x, y] = up(t + ageMin); if (sampleGrid(N, x, y, 3, "max") >= 45) { cell.eta = t; break; } }
@@ -191,7 +218,7 @@ async function runNowcast(attempt = 1) {
 
       nowcast[c.id] = { blocks, firstMin, firstDbz, endMin, mm, trend, pastMm, pastHours, cell,
         spread: tot ? wet / tot : 0,
-        nearKm: best ? best.dist * PX_KM : null,
+        nearKm: best ? best.dist * km : null,
         nearDir: best ? dirName(Math.atan2(best.i, -best.j) * 180 / Math.PI) : null };
     });
   } catch (e) {
@@ -264,10 +291,11 @@ function openMini() {
 function renderRadarMotion() {
   const el = document.getElementById("radarMotion");
   // esta linha é do RainViewer: só aparece na aba RainViewer (na Climatempo confundia)
-  el.hidden = src !== "rv";
+  // linha da fonte usada nos cálculos: aparece na aba dessa fonte
+  el.hidden = !radarMotion || (radarMotion.src === "poa" ? "ct" : "rv") !== src;
   if (!radarMotion) { el.textContent = ""; return; }
   const m = radarMotion;
   const mov = m.from ? ` · chuva andando de <b>${m.from}</b> para <b>${toDir(m.from)}</b> a ~${Math.round(m.speed)} km/h`
     : " · movimento da chuva: parado ou chuva insuficiente para estimar";
-  el.innerHTML = `${uIcon("compass")} Radar RainViewer · imagem <b>${atAgo(m.time)}</b>${mov}`;
+  el.innerHTML = `${uIcon("compass")} ${m.src === "poa" ? "Radar de Porto Alegre" : "Radar RainViewer"} · imagem <b>${atAgo(m.time)}</b>${mov}`;
 }

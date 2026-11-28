@@ -65,6 +65,7 @@ section { margin-bottom: 20px; }
 #radarBox { position: relative; overflow: hidden; border-radius: 8px; background: #000; touch-action: pan-y; }
 #radarLayer { position: relative; transform-origin: 50% 50%; transition: transform .25s ease; }
 #radarImg { display: block; width: 100%; height: auto; }
+#radarFuture { position: absolute; left: 0; top: 0; width: 100%; height: auto; opacity: .9; pointer-events: none; transition: transform .5s linear; }
 .marker { position: absolute; transform: translate(-50%, -50%); pointer-events: none; }
 .marker .pin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #000; }
 .marker .lbl { position: absolute; left: 10px; top: -8px; white-space: nowrap; font-size: 12px; font-weight: 600;
