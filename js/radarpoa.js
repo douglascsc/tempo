@@ -12,7 +12,7 @@ const POA_PAL = ["00ecec", "01bef2", "017ff6", "001ef6", "006a90", "00dd00", "00
   "eeb200", "fd9500", "ff4700", "fa0000", "df0000", "c00000", "e50095", "ec10f5", "ae43d4", "5c3379"];
 const POA_DBZ = new Map(POA_PAL.map((h, k) => [parseInt(h, 16), Math.round((k + 0.5) * 70 / 22)]));
 const POA_DOT = 0xff0000; // bolinhas das cidades desenhadas na imagem (não são chuva)
-const POA_LAND = [0xec, 0xe5, 0xc3]; // cor do continente, para apagar a chuva da imagem de fundo
+const POA_LAND = [0xec, 0xe5, 0xc3]; // cor do continente
 const POA_FRAMES = [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23]; // 1 a cada 10 min, ~2 h
 
 // imagem (pixels) <-> lat/lon: a imagem é lat/lon simples (RADAR_BOUNDS)
@@ -111,12 +111,18 @@ async function poaImages(img, ctx) {
   const W = img.width, H = img.height, src = img.data;
   const rain = new ImageData(W, H), base = new ImageData(new Uint8ClampedArray(src), W, H);
   const { x0, x1, y0, y1, legX, legY } = POA_IMG;
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-    if (x >= legX && y >= legY) continue;
-    const k = (y * W + x) * 4;
-    if (!POA_DBZ.has((src[k] << 16) | (src[k + 1] << 8) | src[k + 2])) continue;
-    rain.data.set(src.subarray(k, k + 4), k);
-    base.data[k] = POA_LAND[0]; base.data[k + 1] = POA_LAND[1]; base.data[k + 2] = POA_LAND[2];
+  for (let y = y0; y <= y1; y++) {
+    let fill = POA_LAND; // chuva some do fundo: pinta com a cor do pixel sem chuva à esquerda (terra, lago ou mar)
+    for (let x = x0; x <= x1; x++) {
+      if (x >= legX && y >= legY) continue;
+      const k = (y * W + x) * 4;
+      if (!POA_DBZ.has((src[k] << 16) | (src[k + 1] << 8) | src[k + 2])) {
+        if (src[k] + src[k + 1] + src[k + 2] > 480) fill = [src[k], src[k + 1], src[k + 2]]; // ignora linhas do mapa (escuras)
+        continue;
+      }
+      rain.data.set(src.subarray(k, k + 4), k);
+      base.data[k] = fill[0]; base.data[k + 1] = fill[1]; base.data[k + 2] = fill[2];
+    }
   }
   const toUrl = async data => { ctx.putImageData(data, 0, 0); return URL.createObjectURL(await new Promise(r => ctx.canvas.toBlob(r))); };
   return { rain: await toUrl(rain), base: await toUrl(base) };

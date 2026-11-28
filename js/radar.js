@@ -173,7 +173,7 @@ function showFrame(i) {
     // aviso só aparece ao tocar no ⓘ (em qualquer tela)
     const noFut = (mode === "next" || mode === "all") && !hasFuture()
       ? `<div class="muted">Sem previsão desenhada agora: ${!POA_PROXY || radarMotion?.src === "rv" ? "cálculos usando o RainViewer (veja na aba dele)" : "pouca chuva ou chuva parada na região"} · mostrando a imagem mais nova</div>` : "";
-    t.innerHTML = noFut + `${infoBtn("ctNote").replace('class="ibtn"', 'class="ibtn always"')}<span id="ctNote" class="muted all-info${openInfo.has("ctNote") ? " show" : ""}">${uIcon("clock")} Horário da imagem ao lado do título. Este radar pode chegar com até ~1 h de atraso; para o horário exato, use o RainViewer.</span>`;
+    t.innerHTML = noFut + `${infoBtn("ctNote").replace('class="ibtn"', 'class="ibtn always"')}<span id="ctNote" class="muted all-info${openInfo.has("ctNote") ? " show" : ""}">${uIcon("clock")} Horário da imagem ao lado do título.${POA_PROXY ? "" : " Este radar pode chegar com até ~1 h de atraso; para o horário exato, use o RainViewer."}</span>`;
   } else if (rv.layers.length && frame <= 0) {
     rv.layers.forEach(l => l.setOpacity(0));
     rv.future.forEach((l, k) => l.setOpacity(k === -frame ? 0.75 : 0));
