@@ -1,15 +1,18 @@
-# Robô do nowcast: a cada 5 min calcula a chuva prevista com o radar de POA
-# e publica no branch "dados" (o Worker radar-poa repassa para o site).
+# Robô do nowcast: calcula a chuva prevista com o radar de POA e publica no branch "dados"
+# (o Worker radar-poa repassa para o site).
+# Quem dispara: o Worker da Cloudflare a cada 15 min (cron confiável). O agendamento abaixo é só
+# reserva, caso o Worker pare (ex.: token vencido) — o do GitHub atrasa e às vezes pula execuções.
 name: Nowcast radar POA
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "11,41 * * * *"
   workflow_dispatch:
 concurrency:
   group: nowcast
   cancel-in-progress: false
 permissions:
   contents: write
+  actions: write   # para apagar a cópia antiga das imagens guardadas
 jobs:
   nowcast:
     runs-on: ubuntu-latest
@@ -24,13 +27,40 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Estado anterior
         run: git fetch --depth=1 origin dados && git show origin/dados:estado.json > /tmp/estado.json || echo '{}' > /tmp/estado.json
+      # Imagens do radar guardadas pela execução anterior: só as novas são baixadas da Climatempo
+      - name: Imagens guardadas
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/frames
+          key: frames-${{ github.run_id }}
+          restore-keys: frames-
       - name: Calcula
+        env:
+          FRAMES_DIR: /tmp/frames
         run: node scripts/nowcast/nowcast.mjs /tmp/estado.json /tmp/out
+      - name: Tem resultado novo?
+        id: novo
+        run: if [ -f /tmp/out/nowcast.json ]; then echo "sim=1" >> "$GITHUB_OUTPUT"; fi
       - name: Publica no branch dados
+        if: steps.novo.outputs.sim == '1'
         run: |
-          [ -f /tmp/out/nowcast.json ] || { echo "nada novo"; exit 0; }
           cd /tmp/out
           git init -q -b dados
           git add nowcast.json estado.json
           git -c user.name="nowcast" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "nowcast $(date -u +%H:%M)"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" dados
+      - name: Guarda as imagens
+        if: steps.novo.outputs.sim == '1'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/frames
+          key: frames-${{ github.run_id }}
+      # mantém só a cópia mais nova (~13 MB): o cache do repositório não cresce
+      - name: Apaga as cópias antigas
+        if: steps.novo.outputs.sim == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh cache list --repo "${{ github.repository }}" --key frames- --limit 100 --json id,key \
+            --jq '.[] | select(.key != "frames-${{ github.run_id }}") | .id' \
+            | xargs -r -n1 gh cache delete --repo "${{ github.repository }}" || true

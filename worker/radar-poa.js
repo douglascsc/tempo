@@ -13,8 +13,8 @@
 //    Repositório: só douglascsc/tempo · Permissão: Actions = Read and write · Validade: a maior possível
 // 5. Cloudflare -> Worker radar-poa -> Settings -> Variables and Secrets -> Add -> tipo Secret,
 //    nome GH_TOKEN, valor = o token do passo 4
-// 6. Cloudflare -> Worker radar-poa -> Settings -> Trigger events -> Add -> Cron triggers -> */5 * * * *
-// Pronto: a cada 5 min o Worker pede ao GitHub para rodar o robô (scheduled abaixo).
+// 6. Cloudflare -> Worker radar-poa -> Settings -> Trigger events -> Add -> Cron triggers -> */15 * * * *
+// Pronto: a cada 15 min o Worker pede ao GitHub para rodar o robô (scheduled abaixo).
 
 const ORIGENS = ["https://douglasc.top", "http://localhost", "http://127.0.0.1"]; // quem pode ler
 const ROBO = "https://api.github.com/repos/douglascsc/tempo/actions/workflows/nowcast.yml/dispatches";
@@ -51,7 +51,7 @@ export default {
     return new Response(req.method === "HEAD" ? null : res.body, { status: res.status, headers: h });
   },
 
-  // Cron trigger da Cloudflare (a cada 5 min): dispara o robô do nowcast no GitHub
+  // Cron trigger da Cloudflare (a cada 15 min): dispara o robô do nowcast no GitHub
   async scheduled(event, env, ctx) {
     if (!env.GH_TOKEN) { console.log("falta o secret GH_TOKEN"); return; }
     const r = await fetch(ROBO, {

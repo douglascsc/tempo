@@ -17,8 +17,10 @@ const RADAR_URL = i => `https://statics.climatempo.com.br/radar_poa/pngs/latest/
 // Intermediário que libera as imagens da Climatempo para o site ler (código em worker/radar-poa.js).
 // Com ele, os cálculos de chuva usam o radar de POA; vazio ou fora do ar: usa o RainViewer.
 const POA_PROXY = "https://radar-poa.carvalhodouglascc.workers.dev/";
-const POA_MAX_AGE_MIN = 25;        // imagem de POA mais velha que isso: cálculos passam para o RainViewer
-const SERVER_MAX_AGE_MIN = 25;     // imagem do resultado do robô mais velha que isso: o site calcula sozinho
+const POA_MAX_AGE_MIN = 30;        // imagem de POA mais velha que isso: cálculos passam para o RainViewer
+// O robô roda a cada 15 min e a Climatempo publica com ~15–20 min de atraso: a imagem do resultado
+// costuma ter de 15 a 35 min. Mais velha que isso: o robô atrasou e o site calcula sozinho
+const SERVER_MAX_AGE_MIN = 45;
 const RADAR_URL_PROXY = i => `${POA_PROXY}?n=${i}`;
 const RADAR_FRAMES = 24;           // 1 = mais recente, 24 = mais antiga (1 quadro a cada 5 min)
 const REFRESH_MS = 5 * 60 * 1000;  // 5 minutos (mesmo ritmo do radar)
@@ -66,7 +68,7 @@ const SRC = {
   inmet: '<a href="https://alertas2.inmet.gov.br/" target="_blank" rel="noopener">INMET</a>',
 };
 // dados mais velhos que isso ganham o selo "atrasado"
-const RADAR_STALE_MIN = 30;  // radar usado nos cálculos (POA a cada 5 min, RainViewer a cada 10 min)
+const RADAR_STALE_MIN = 45;  // radar usado nos cálculos (robô a cada 15 min; POA publica com ~15–20 min de atraso)
 const RIVER_STALE_H = 3;     // ANA (Campo Bom costuma chegar com 1–2 h de atraso)
 const srcLine = html => `<div class="src-line">${uIcon("info")} <b>Fonte:</b> ${html}</div>`;
 
