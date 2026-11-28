@@ -64,3 +64,4 @@ jobs:
           gh cache list --repo "${{ github.repository }}" --key frames- --limit 100 --json id,key \
             --jq '.[] | select(.key != "frames-${{ github.run_id }}") | .id' \
             | xargs -r -n1 gh cache delete --repo "${{ github.repository }}" || true
+          echo "cópias guardadas agora: $(gh cache list --repo "${{ github.repository }}" --key frames- --limit 100 --json key --jq length)"
