@@ -16,7 +16,7 @@ const RADAR_BOUNDS = { west: -54.30, east: -48.10, north: -28.21, south: -31.97 
 const RADAR_URL = i => `https://statics.climatempo.com.br/radar_poa/pngs/latest/radar_poa_${i}.png`;
 // Intermediário que libera as imagens da Climatempo para o site ler (código em worker/radar-poa.js).
 // Com ele, os cálculos de chuva usam o radar de POA; vazio ou fora do ar: usa o RainViewer.
-const POA_PROXY = "";
+const POA_PROXY = "https://radar-poa.carvalhodouglascc.workers.dev/";
 const POA_MAX_AGE_MIN = 30;        // imagem de POA mais velha que isso: cálculos passam para o RainViewer
 const RADAR_URL_PROXY = i => `${POA_PROXY}?n=${i}`;
 const RADAR_FRAMES = 24;           // 1 = mais recente, 24 = mais antiga (1 quadro a cada 5 min)
