@@ -15,10 +15,10 @@ const read = f => fs.readFileSync(path.join(root, f), "utf8");
 // do config.js do site só interessam as cidades e a área da imagem
 const cfg = read("js/config.js");
 const pick = re => { const m = cfg.match(re); if (!m) throw new Error("config.js mudou: " + re); return m[0]; };
-vm.runInThisContext([pick(/const CITIES = \[[\s\S]*?\n\];/), pick(/const RADAR_BOUNDS = \{[^}]*\};/),
+vm.runInThisContext([pick(/const CITIES = \[[\s\S]*?\n\];/), pick(/const RADAR_BOUNDS = \{[^}]*\};/), pick(/const POA_PROXY = "[^"]*";/),
   read("js/radarpoa.js"), read("js/nowcore.js"),
-  "globalThis.__ = { CITIES, poaGrid, poaTime, poaCheck, POA_FRAMES, computeNowcast, finishCity, sampleGrid };"].join("\n"));
-const { CITIES, poaGrid, poaTime, poaCheck, POA_FRAMES, computeNowcast, finishCity, sampleGrid } = globalThis.__;
+  "globalThis.__ = { CITIES, POA_PROXY, poaGrid, poaTime, poaCheck, POA_FRAMES, computeNowcast, finishCity, coneAt, isRain };"].join("\n"));
+const { CITIES, POA_PROXY, poaGrid, poaTime, poaCheck, POA_FRAMES, computeNowcast, finishCity, coneAt, isRain } = globalThis.__;
 
 const [estadoPath, outDir] = process.argv.slice(2);
 let estado = {};
@@ -29,9 +29,12 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 async function getPng(n) {
   if (process.env.NOWCAST_LOCAL) return PNG.sync.read(fs.readFileSync(path.join(process.env.NOWCAST_LOCAL, `radar_poa_${n}.png`))); // teste
+  // Busca pelo Worker (Cloudflare, servidor perto do Brasil): direto da Climatempo, o robô (que roda
+  // nos EUA) às vezes recebia imagens de ~30 min antes, vindas do cache. Na 3ª tentativa vai direto.
   // ?m= passa por cima do cache da Climatempo (que entrega imagens velhas e fora de ordem)
-  const url = `https://statics.climatempo.com.br/radar_poa/pngs/latest/radar_poa_${n}.png?m=${bust}`;
   for (let i = 0; i < 3; i++) {
+    const url = POA_PROXY && i < 2 ? `${POA_PROXY}?n=${n}&t=${bust}`
+      : `https://statics.climatempo.com.br/radar_poa/pngs/latest/radar_poa_${n}.png?m=${bust}`;
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(20000) });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -100,14 +103,15 @@ for (const p of pend) for (let b = 0; b < 4; b++) {
   for (const c of CITIES) {
     const pr = p.p[c.id]?.[b];
     if (pr == null) continue;
-    const obs = win.some(f => sampleGrid(f, G.x(c.lon), G.y(c.lat), 2, "max") >= 15);
+    // choveu na cidade? mesma regra do aviso (chuva fraca só se cobrir a área mínima)
+    const obs = win.some(f => { const k = coneAt(f, G.x(c.lon), G.y(c.lat), null, 0, G.pxKm); return k && isRain(k[0], k[1], G.pxKm); });
     day[b][pr ? (obs ? 0 : 2) : (obs ? 1 : 3)]++; // acerto, chuva não avisada, alarme falso, seco certo
   }
 }
 const pendOut = pend.filter(p => p.done.some(d => !d));
 pendOut.push({ t: Tn, done: [0, 0, 0, 0], p: Object.fromEntries(CITIES.map(c => {
   const s = finishCity(res.cities[c.id], 0);
-  return [c.id, s.blocks.map(x => (x == null ? null : x >= 15 ? 1 : 0))];
+  return [c.id, s.okBlocks];
 })) });
 for (const k of Object.keys(dias).sort().slice(0, -30)) delete dias[k]; // guarda 30 dias
 

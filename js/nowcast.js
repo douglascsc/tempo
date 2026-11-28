@@ -13,6 +13,17 @@ const yToLat = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / WORLD))) * 180 / 
 const PX_KM = 40075 * Math.cos(29.8 * Math.PI / 180) / WORLD; // ~1,06 km por pixel
 let nowcast = {}, radarMotion = null;
 
+// O RainViewer usa outra escala de cores: converte o dBZ dele para a escala da legenda de POA
+// pela cor (azul -> fraca, amarelo/laranja -> moderada, vermelho -> intensa, rosa/branco -> muito intensa),
+// para os mesmos limites valerem nas duas fontes
+function rvToPoa(d) {
+  if (d < 15) return 0;
+  if (d < 35) return Math.floor(15 + (d - 15) * 13 / 20);   // 15–27 fraca
+  if (d < 45) return Math.floor(28 + (d - 35) * 16 / 10);   // 28–43 moderada
+  if (d < 55) return Math.floor(44 + (d - 45) * 16 / 10);   // 44–59 intensa
+  return Math.min(66, Math.floor(60 + (d - 55) * 6 / 10));  // 60+ muito intensa
+}
+
 // Monta uma grade de dBZ (Uint8Array) a partir dos tiles de um quadro
 async function radarGrid(host, path) {
   const x0 = Math.floor(lonToX(NC_BOX.west) / TILE), x1 = Math.floor(lonToX(NC_BOX.east) / TILE);
@@ -32,7 +43,7 @@ async function radarGrid(host, path) {
   const px = ctx.getImageData(0, 0, W, H).data, g = new Uint8Array(W * H);
   for (let i = 0, j = 0; j < g.length; i += 4, j++) {
     if (px[i + 3] < 250) continue; // tons translúcidos = abaixo de 15 dBZ
-    g[j] = COLOR_DBZ.get((px[i] << 16) | (px[i + 1] << 8) | px[i + 2]) || 0;
+    g[j] = rvToPoa(COLOR_DBZ.get((px[i] << 16) | (px[i + 1] << 8) | px[i + 2]) || 0);
   }
   const ox = x0 * TILE, oy = y0 * TILE;
   const geo = { x: lon => lonToX(lon) - ox, y: lat => latToY(lat) - oy, lon: x => xToLon(x + ox), lat: y => yToLat(y + oy), pxKm: PX_KM };
@@ -53,16 +64,22 @@ async function serverNowcast() {
   if (j.status === "formato") { poaWarn = j.motivo || "imagem fora do padrão"; return null; }
   poaWarn = null;
   const age = Date.now() / 1000 - (j.time || 0);
-  // robô rodou há pouco mas a imagem é velha: a Climatempo está atrasada, não adianta baixar de novo aqui
-  poaStale = j.status === "ok" && age > SERVER_MAX_AGE_MIN * 60 && Date.now() - Date.parse(j.gerado) < 12 * 60e3;
+  // resultado velho: o site confere a imagem mais nova antes de concluir que a Climatempo está atrasada
+  // (o robô pode ter atrasado ou ter recebido uma imagem velha do cache)
   if (j.status !== "ok" || age > SERVER_MAX_AGE_MIN * 60) return null;
   return { src: "poa", ...j };
 }
 
 // Calcula aqui mesmo: radar de POA (se o robô estiver atrasado) ou RainViewer (reserva)
 async function localNowcast() {
-  if (POA_PROXY && !poaWarn && !poaStale) {
+  if (POA_PROXY && !poaWarn) {
     try {
+      // primeiro só a imagem mais nova: se ela já estiver velha, nem baixa as outras
+      const res1 = await fetchWithTimeout(poaUrl(1), 20000);
+      const f1 = await poaFrame(await res1.blob(), true), tag1 = res1.headers.get("etag");
+      if (tag1 && f1.time) poaCache.set(tag1, f1);
+      poaStale = !f1.time || Date.now() / 1000 - f1.time > POA_MAX_AGE_MIN * 60;
+      if (poaStale) throw new Error("imagem mais nova da Climatempo atrasada");
       const past = await poaFrames();
       const age = past.length ? Date.now() / 1000 - past.at(-1).time : 1e9;
       if (past.length >= 4 && age < POA_MAX_AGE_MIN * 60) return { src: "poa", ...computeNowcast(past, CITIES), latest: past.at(-1) };

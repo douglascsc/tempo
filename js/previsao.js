@@ -130,7 +130,7 @@ function daysHtml(f) {
 // vermelho/rosa = intensa, roxo a preto = muito intensa (limites em dBZ da legenda do radar)
 const INT = [ // dBZ mínimo -> rótulo e cor
   // cores tiradas da própria legenda do radar: verde (fraca), laranja (moderada), vermelho (intensa), roxo (muito intensa)
-  [60, "muito intensa", "#7a1fa2"], [45, "intensa", "#d81b1b"], [30, "moderada", "#ff9800"], [15, "fraca", "#1fa34a"],
+  [60, "muito intensa", "#7a1fa2"], [44, "intensa", "#d81b1b"], [28, "moderada", "#ff9800"], [15, "fraca", "#1fa34a"],
 ];
 const intensity = dbz => INT.find(([m]) => dbz >= m) || [0, "sem chuva", "var(--line)"];
 
@@ -146,6 +146,7 @@ function nowcastHtml(n) {
   // a imagem do radar tem alguns minutos: chuva a poucos km pode já estar chegando
   if (n.firstMin === 0 && n.nearKm != null && n.nearKm >= 2) head = `${wIcon("rain", "w-in")} <b>Chuva chegando agora</b> — ${intensity(n.firstDbz)[1]}`;
   else if (n.firstMin === 0) head = `${wIcon("rain", "w-in")} <b>Possível chuva agora</b> — ${intensity(n.firstDbz)[1]}`;
+  else if (n.firstMin != null && n.confirmed === false) head = `${wIcon("partly", "w-in")} <b>Chuva pode chegar em ~${durTxt(n.firstMin)}</b> — aguardando a próxima imagem do radar para confirmar`;
   else if (n.firstMin != null) head = `${wIcon("rain", "w-in")} <b>Possível chuva em ~${durTxt(n.firstMin)}</b> — ${intensity(n.firstDbz)[1]}`;
   else head = `${wIcon("partly", "w-in")} <b>Sem sinal de chuva</b> nas próximas 2 h`;
 
@@ -247,7 +248,7 @@ function renderCards() {
 // Pílula no botão da cidade: cor da intensidade e em quanto tempo a chuva chega (radar, próximas 2 h)
 function selRain(c) {
   const n = nowcast[c.id];
-  if (!n || n.error || n.firstMin == null) return "";
+  if (!n || n.error || n.firstMin == null || n.confirmed === false) return ""; // sem pílula enquanto não confirma
   const [, lbl, col] = intensity(n.firstDbz);
   const when = n.firstMin === 0 ? uIcon("drop") : `${n.firstMin}′`; // chovendo agora: só a gota
   const txt = n.firstMin === 0 ? `possível chuva ${lbl} agora` : `possível chuva ${lbl} em ~${n.firstMin} min`;

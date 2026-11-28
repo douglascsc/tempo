@@ -18,7 +18,9 @@ const FUTURE_STEPS = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120]; // pre
 
 const STEP_MIN = () => (src === "ct" ? 5 : 10);
 const available = () => (src === "ct" ? RADAR_FRAMES : rv.layers.length);
-const nFrames = () => Math.max(1, Math.min(available(), mode === "next" ? 1 : mode === "15" ? Math.floor(15 / STEP_MIN()) + 1 : 99));
+// "Próximas 2 h" sem previsão desenhada (sem chuva andando): mostra a última hora em vez de uma imagem parada
+const nFrames = () => Math.max(1, Math.min(available(),
+  mode === "next" ? (hasFuture() ? 1 : Math.floor(60 / STEP_MIN()) + 1) : mode === "15" ? Math.floor(15 / STEP_MIN()) + 1 : 99));
 // previsão desenhada disponível nesta aba? (na Climatempo, só se veio do radar de POA)
 const hasFuture = () => src === "rv" ? rv.future.length > 0 : !!rvFuture?.ct;
 // quadros <= 0 são a previsão (0 = +10 min, -1 = +20 min ...)
@@ -172,7 +174,7 @@ function showFrame(i) {
     t.className = "";
     // aviso só aparece ao tocar no ⓘ (em qualquer tela)
     const noFut = (mode === "next" || mode === "all") && !hasFuture()
-      ? `<div class="muted">Sem previsão desenhada agora: ${!POA_PROXY || radarMotion?.src === "rv" ? "cálculos usando o RainViewer (veja na aba dele)" : "pouca chuva ou chuva parada na região"} · mostrando a imagem mais nova</div>` : "";
+      ? `<div class="muted">Sem previsão desenhada agora: ${!POA_PROXY || radarMotion?.src === "rv" ? "cálculos usando o RainViewer (veja na aba dele)" : "pouca chuva ou chuva parada na região"} · mostrando a última hora</div>` : "";
     t.innerHTML = noFut + `${infoBtn("ctNote").replace('class="ibtn"', 'class="ibtn always"')}<span id="ctNote" class="muted all-info${openInfo.has("ctNote") ? " show" : ""}">${uIcon("clock")} Horário da imagem ao lado do título.${POA_PROXY ? "" : " Este radar pode chegar com até ~1 h de atraso; para o horário exato, use o RainViewer."}</span>`;
   } else if (rv.layers.length && frame <= 0) {
     rv.layers.forEach(l => l.setOpacity(0));
@@ -193,7 +195,7 @@ function showFrame(i) {
     t.innerHTML = `${uIcon("clock")} Imagem <b>${atAgo(when)}</b>` +
       (newestAge > 25 ? ` · ${uIcon("alert")} a imagem mais nova já tem ${newestAge} min` : "") +
       ((mode === "next" || mode === "all") && !hasFuture()
-        ? ` · sem previsão desenhada agora: pouca chuva ou chuva parada na região (mostrando a imagem mais nova)` : "");
+        ? ` · sem previsão desenhada agora: pouca chuva ou chuva parada na região (mostrando ${mode === "next" ? "a última hora" : "as últimas 2 h"})` : "");
   }
   const s = document.getElementById("frame");
   s.max = n - minFrame();

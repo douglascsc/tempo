@@ -10,7 +10,10 @@ const POA_DS = 3; // junta 3 x 3 pixels em 1 (~0,9 km), parecido com o RainViewe
 // é a mesma cor das linhas do mapa)
 const POA_PAL = ["00ecec", "01bef2", "017ff6", "001ef6", "006a90", "00dd00", "00bb00", "009600", "7dc600", "fdf900", "eed300",
   "eeb200", "fd9500", "ff4700", "fa0000", "df0000", "c00000", "e50095", "ec10f5", "ae43d4", "5c3379"];
-const POA_DBZ = new Map(POA_PAL.map((h, k) => [parseInt(h, 16), Math.round((k + 0.5) * 70 / 22)]));
+// dBZ do início de cada faixa da legenda (mesma tabela do Home Assistant): assim os limites
+// fraca/moderada/intensa batem com as cores da Defesa Civil (amarelo = 28, vermelho = 44, roxo = 60)
+const POA_DBZ_INI = [0, 3, 6, 9, 12, 15, 19, 22, 25, 28, 31, 34, 38, 41, 44, 47, 50, 53, 57, 60, 63];
+const POA_DBZ = new Map(POA_PAL.map((h, k) => [parseInt(h, 16), POA_DBZ_INI[k]]));
 const POA_DOT = 0xff0000; // bolinhas das cidades desenhadas na imagem (não são chuva)
 const POA_LAND = [0xec, 0xe5, 0xc3]; // cor do continente
 const POA_FRAMES = [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23]; // 1 a cada 10 min, ~2 h

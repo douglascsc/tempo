@@ -10,6 +10,12 @@ const dirName = bearing => DIRS[Math.round((((bearing % 360) + 360) % 360) / 45)
 // intensidade do radar (dBZ) -> chuva em mm/h (fórmula de Marshall-Palmer: Z = 200·R^1,6). É estimativa.
 const dbzToMmH = dbz => dbz < 15 ? 0 : Math.pow(Math.pow(10, dbz / 10) / 200, 1 / 1.6);
 const TL_MIN = 180; // linha do tempo de cada cidade: 3 h a partir do horário da imagem
+// Escala da legenda do radar de POA (o RainViewer é convertido para ela em nowcast.js)
+const RAIN_DBZ = 15;     // a partir daqui é chuva
+const MOD_DBZ = 28;      // moderada (amarelo)
+const CELL_DBZ = 44;     // intensa (vermelho): "célula forte"
+const MIN_AREA_KM2 = 2.7; // chuva fraca só conta se cobrir pelo menos isso (menos é pontinho isolado/ruído)
+const MAX_TREND = 0.25;  // tendência máxima aplicada: ±0,25 dBZ por minuto
 
 // Procura o deslocamento (em pixels) que melhor leva a imagem antiga até a nova.
 // rect (opcional): só olha uma parte do mapa (movimento por região)
@@ -37,19 +43,75 @@ function estimateShift(A, B, W, H, rect) {
   for (let sy = by - 1; sy <= by + 1; sy++) for (let sx = bx - 1; sx <= bx + 1; sx++) {
     const v = score(sx, sy); if (v < best[2]) best = [sx, sy, v];
   }
+  // bateu no limite da busca: o deslocamento real pode ser maior, não dá para confiar
+  if (Math.abs(best[0]) >= 40 || Math.abs(best[1]) >= 40) return null;
   return { dx: best[0], dy: best[1] };
 }
 
-// Movimento (pixels por minuto): compara a imagem mais nova com as de 10, 20 e 30 min antes
+// Movimento (pixels por minuto): compara a imagem mais nova com as de 10, 20 e 30 min antes.
+// Confiança: com 2 ou mais comparações, elas precisam concordar (diferença de até ~20 km/h);
+// se discordam, o movimento é descartado (melhor "indefinido" que uma direção errada).
 function motionOf(past, rect) {
-  const N = past[past.length - 1];
-  let sdx = 0, sdy = 0, sdt = 0;
+  const N = past[past.length - 1], km = N.geo.pxKm;
+  const vs = [];
   [2, 3, 4].forEach(k => {
     const i = past.length - k; if (i < 0) return;
-    const s = estimateShift(past[i].g, N.g, N.W, N.H, rect);
-    if (s) { sdx += s.dx; sdy += s.dy; sdt += (N.time - past[i].time) / 60; }
+    const s = estimateShift(past[i].g, N.g, N.W, N.H, rect), dt = (N.time - past[i].time) / 60;
+    if (s && dt > 0) vs.push({ dx: s.dx, dy: s.dy, dt });
   });
-  return sdt > 0 ? { vx: sdx / sdt, vy: sdy / sdt } : null;
+  if (!vs.length) return null;
+  const sdt = vs.reduce((a, v) => a + v.dt, 0);
+  const vx = vs.reduce((a, v) => a + v.dx, 0) / sdt, vy = vs.reduce((a, v) => a + v.dy, 0) / sdt;
+  const spread = Math.max(...vs.map(v => Math.hypot(v.dx / v.dt - vx, v.dy / v.dt - vy))) * km * 60;
+  if (vs.length >= 2 && spread > 20) return null;
+  return { vx, vy, n: vs.length, conf: vs.length >= 2 ? Math.round((1 - spread / 20) * 100) / 100 : 0.3 };
+}
+
+// Maior dBZ e nº de pixels com chuva num cone a montante da cidade, t minutos à frente.
+// O cone cobre ±15° em volta da direção do movimento e o raio cresce com o tempo
+// (2 km agora, ~8 km em 1 h), porque o erro da direção e da velocidade aumenta com a distância.
+// Sem movimento conhecido: só o ponto, com raio fixo. null = fora da área do radar.
+function coneAt(G, cx, cy, m, t, km) {
+  const moving = m && (m.vx || m.vy);
+  const r = Math.max(1, Math.round((moving ? Math.min(10, 2 + 8 * t / 75) : 2) / km));
+  const angs = moving && t > 0 ? [-15, -7.5, 0, 7.5, 15] : [0];
+  let mx = 0, n = 0, inside = false;
+  for (const a of angs) {
+    const ca = Math.cos(a * Math.PI / 180), sa = Math.sin(a * Math.PI / 180);
+    const ux = moving ? m.vx * ca - m.vy * sa : 0, uy = moving ? m.vx * sa + m.vy * ca : 0;
+    const x = Math.round(cx - ux * t), y = Math.round(cy - uy * t);
+    if (x < 3 || y < 3 || x >= G.W - 3 || y >= G.H - 3) continue;
+    inside = true;
+    let m1 = 0, n1 = 0;
+    for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
+      if (i * i + j * j > r * r) continue;
+      const X = x + i, Y = y + j;
+      if (X < 0 || Y < 0 || X >= G.W || Y >= G.H) continue;
+      const v = G.g[Y * G.W + X];
+      if (v > m1) m1 = v;
+      if (v >= RAIN_DBZ) n1++;
+    }
+    if (m1 > mx) mx = m1;
+    if (n1 > n) n = n1;
+  }
+  return inside ? [mx, n] : null;
+}
+
+// Chuva "de verdade" para o aviso: moderada ou mais, ou chuva fraca cobrindo a área mínima.
+// ajuste = tendência (crescendo +, enfraquecendo -), em dBZ
+const minPx = km => Math.max(2, Math.ceil(MIN_AREA_KM2 / (km * km)));
+function isRain(mx, n, km, ajuste = 0) {
+  const v = mx > 0 ? mx + ajuste : mx;
+  return v >= MOD_DBZ || (v >= RAIN_DBZ && n >= minPx(km));
+}
+
+// Primeiro minuto (a partir do horário da imagem G) em que o cone indica chuva para a cidade
+function firstRain(G, cx, cy, m, km, taxa, tmax = 150) {
+  for (let t = 1; t < tmax; t++) {
+    const c = coneAt(G, cx, cy, m, t, km);
+    if (c && isRain(c[0], c[1], km, taxa * Math.min(t, 60))) return t;
+  }
+  return null;
 }
 
 // valor de um ponto de uma grade: maior (max) ou média (mean) num raio de r pixels
@@ -106,32 +168,50 @@ function computeNowcast(past, cities) {
   };
   const R50 = Math.round(50 / km), R = Math.round(120 / km);
   const i20 = Math.max(0, past.length - 3), dt20 = (N.time - past[i20].time) / 60;
+  const P = past.length >= 2 ? past[past.length - 2] : null; // imagem anterior (confirmação)
   for (const c of cities) {
     const cx = geo.x(c.lon), cy = geo.y(c.lat);
-    // movimento da região mais próxima com chuva suficiente; senão o geral
-    let m = glob, bd = N.W * 0.3;
-    for (const r of regions) { const d = Math.hypot(r.cx - cx, r.cy - cy); if (r.m && d < bd) { bd = d; m = r.m; } }
+    // movimento medido em volta da cidade (~70 km); se não der, o da região mais próxima; senão o geral
+    const hw = Math.round(70 / km);
+    let m = motionOf(past, { x0: Math.round(cx - hw), x1: Math.round(cx + hw), y0: Math.round(cy - hw), y1: Math.round(cy + hw) });
+    let fonte = m ? "local" : null;
+    if (!m) {
+      let bd = N.W * 0.3;
+      for (const r of regions) { const d = Math.hypot(r.cx - cx, r.cy - cy); if (r.m && d < bd) { bd = d; m = r.m; } }
+      if (m) fonte = "região";
+    }
+    if (!m && glob) { m = glob; fonte = "geral"; }
     const vx = m ? m.vx : 0, vy = m ? m.vy : 0, mi = motionInfo(m, km);
     const up = k => [cx - vx * k, cy - vy * k]; // onde está hoje a chuva que chega daqui k min
-    const inside = (x, y) => x >= 3 && y >= 3 && x < N.W - 3 && y < N.H - 3;
-    // linha do tempo minuto a minuto (a partir do horário da imagem)
-    const v = [], vm = []; let eta45 = null;
-    for (let t = 0; t < TL_MIN; t++) {
-      const [x, y] = up(t);
-      if (!inside(x, y)) { v.push(null); vm.push(null); continue; }
-      v.push(sampleGrid(N, x, y, 2, "max"));
-      vm.push(Math.round(sampleGrid(N, x, y, 1, "mean") * 10) / 10);
-      if (eta45 == null && t < 120 && sampleGrid(N, x, y, 3, "max") >= 45) eta45 = t;
-    }
     // fortalecendo ou enfraquecendo: a chuva que chega em ~15 min, agora x 20 min atrás
-    let trend = null;
+    let trend = null, taxa = 0;
     if (mi.from) {
       const [px, py] = up(15);
       const now = rainMean(N, px, py, 8), before = rainMean(past[i20], px - vx * dt20, py - vy * dt20, 8);
-      if (now.n >= 15 && before.n >= 15) {
+      if (now.n >= 15 && before.n >= 15 && dt20 > 0) {
         const dd = now.mean - before.mean;
         trend = dd >= 3 ? "up" : dd <= -3 ? "down" : "same";
+        taxa = Math.max(-MAX_TREND, Math.min(MAX_TREND, dd / dt20));
       }
+    }
+    // linha do tempo minuto a minuto (a partir do horário da imagem):
+    // v = chuva mais forte no cone, vm = média no ponto (mm), ok = chuva que vale para o aviso
+    const v = [], vm = [], ok = []; let eta45 = null;
+    for (let t = 0; t < TL_MIN; t++) {
+      const cone = coneAt(N, cx, cy, m, t, km);
+      if (!cone) { v.push(null); vm.push(null); ok.push(null); continue; }
+      const [x, y] = up(t);
+      v.push(cone[0]);
+      vm.push(Math.round(sampleGrid(N, x, y, 1, "mean") * 10) / 10);
+      ok.push(isRain(cone[0], cone[1], km, taxa * Math.min(t, 60)) ? 1 : 0);
+      if (eta45 == null && t < 120 && sampleGrid(N, x, y, 3, "max") >= CELL_DBZ) eta45 = t;
+    }
+    // confirmação: a imagem anterior (~10 min antes) também mostrava a chuva vindo?
+    // (minutos contados a partir do horário da imagem mais nova)
+    let prevFirst = null;
+    if (P && m) {
+      const dtp = (N.time - P.time) / 60, f = firstRain(P, cx, cy, m, km, taxa, 150 + dtp);
+      prevFirst = f == null ? null : Math.round(f - dtp);
     }
     // chuva estimada nas últimas 2 h sobre a cidade
     let pastMm = 0;
@@ -149,13 +229,13 @@ function computeNowcast(past, cities) {
       if (dist <= R50) { tot++; if (val >= 15) wet++; }
       if (val < 15 || dist > R) continue;
       if (!best || dist < best.dist) best = { dist, i, j };
-      if (val >= 45 && dist <= R50) {
+      if (val >= CELL_DBZ && dist <= R50) {
         if (!cell || dist < cell.dist) cell = { dist, i, j, max: Math.max(val, cell ? cell.max : 0) };
         else cell.max = Math.max(cell.max, val);
       }
     }
     out.cities[c.id] = {
-      v, vm, trend, pastMm: Math.round(pastMm * 10) / 10, pastHours,
+      v, vm, ok, prevFirst, mov: fonte, trend, pastMm: Math.round(pastMm * 10) / 10, pastHours,
       cell: cell && { km: Math.round(cell.dist * km * 10) / 10, max: cell.max, dir: dirName(Math.atan2(cell.i, -cell.j) * 180 / Math.PI), eta45 },
       spread: tot ? Math.round(wet / tot * 1000) / 1000 : 0,
       nearKm: best ? Math.round(best.dist * km * 10) / 10 : null,
@@ -169,32 +249,42 @@ function computeNowcast(past, cities) {
 // Resumo de uma cidade para "agora" (ageMin = minutos desde a imagem)
 function finishCity(d, ageMin) {
   const { v, vm } = d;
-  const at = t => (t + ageMin < v.length ? v[t + ageMin] : null);
-  const blocks = [0, 0, 0, 0], w = [];
+  const ok = d.ok || v.map(x => (x == null ? null : x >= RAIN_DBZ ? 1 : 0)); // resultado antigo do robô
+  const at = (arr, t) => (t + ageMin < arr.length ? arr[t + ageMin] : null);
+  const blocks = [0, 0, 0, 0], okBlocks = [0, 0, 0, 0], w = [];
   let firstMin = null, firstDbz = 0, mm = 0;
   for (let t = 0; t < 125; t++) {
-    w[t] = at(t);
+    w[t] = at(v, t);
     if (t >= 120) continue;
     const b = Math.floor(t / 30);
-    if (w[t] == null) { blocks[b] = null; continue; } // chuva que chegaria ainda está fora da área do radar
+    if (w[t] == null) { blocks[b] = null; okBlocks[b] = null; continue; } // chuva que chegaria ainda está fora da área do radar
     if (blocks[b] != null) blocks[b] = Math.max(blocks[b], w[t]);
-    if (t < 60) mm += dbzToMmH(vm[t + ageMin]) / 60;
-    if (w[t] >= 15 && firstMin == null) firstMin = t;
+    const o = at(ok, t);
+    if (o && okBlocks[b] != null) okBlocks[b] = 1;
+    if (t < 60) mm += dbzToMmH(at(vm, t)) / 60;
+    if (o && firstMin == null) firstMin = t;
     if (firstMin != null && t < firstMin + 15) firstDbz = Math.max(firstDbz, w[t]);
   }
+  // bloco só com pontinhos isolados de chuva fraca (não valem para o aviso): mostra "sem chuva"
+  blocks.forEach((x, b) => { if (x != null && !okBlocks[b] && x < MOD_DBZ) blocks[b] = 0; });
   // fim: primeiro momento após o início com 5 min seguidos sem chuva
   let endMin = null;
   if (firstMin != null) for (let t = firstMin + 1; t < 120; t++) {
     const s = w.slice(t, t + 5);
-    if (s.every(x => x != null && x < 15)) { endMin = t; break; }
+    if (s.every(x => x != null && x < RAIN_DBZ)) { endMin = t; break; }
   }
+  // confirmado: já está chovendo, é chuva forte, ou a imagem anterior também mostrava a chuva vindo
+  // (chegada prevista pela imagem anterior até 20 min diferente da atual)
+  const pf = d.prevFirst == null ? null : d.prevFirst - ageMin;
+  const confirmed = firstMin == null || firstMin === 0 || firstDbz >= CELL_DBZ || !("prevFirst" in d) ||
+    (pf != null && Math.abs(pf - firstMin) <= 20);
   let cell = null;
   if (d.cell) {
     const e = d.cell.eta45 == null ? null : d.cell.eta45 - ageMin;
     cell = { km: d.cell.km, max: d.cell.max, dir: d.cell.dir, eta: e == null || e >= 90 ? null : Math.max(0, e) };
   }
-  return { blocks, firstMin, firstDbz, endMin, mm, trend: d.trend, pastMm: d.pastMm, pastHours: d.pastHours, cell,
-    spread: d.spread, nearKm: d.nearKm, nearDir: d.nearDir, from: d.from, speed: d.speed };
+  return { blocks, okBlocks, firstMin, firstDbz, endMin, mm, confirmed, trend: d.trend, pastMm: d.pastMm, pastHours: d.pastHours, cell,
+    spread: d.spread, nearKm: d.nearKm, nearDir: d.nearDir, from: d.from, speed: d.speed, mov: d.mov };
 }
 
-if (typeof module !== "undefined") module.exports = { computeNowcast, finishCity, sampleGrid, dbzToMmH, DIRS, dirName, toDir };
+if (typeof module !== "undefined") module.exports = { computeNowcast, finishCity, sampleGrid, coneAt, isRain, dbzToMmH, DIRS, dirName, toDir, RAIN_DBZ, MOD_DBZ, CELL_DBZ };
