@@ -17,8 +17,8 @@ const RADAR_URL = i => `https://statics.climatempo.com.br/radar_poa/pngs/latest/
 // Intermediário que libera as imagens da Climatempo para o site ler (código em worker/radar-poa.js).
 // Com ele, os cálculos de chuva usam o radar de POA; vazio ou fora do ar: usa o RainViewer.
 const POA_PROXY = "https://radar-poa.carvalhodouglascc.workers.dev/";
-const POA_MAX_AGE_MIN = 30;        // imagem de POA mais velha que isso: cálculos passam para o RainViewer
-const SERVER_MAX_AGE_MIN = 16;     // resultado do robô mais velho que isso: o site calcula sozinho
+const POA_MAX_AGE_MIN = 25;        // imagem de POA mais velha que isso: cálculos passam para o RainViewer
+const SERVER_MAX_AGE_MIN = 25;     // imagem do resultado do robô mais velha que isso: o site calcula sozinho
 const RADAR_URL_PROXY = i => `${POA_PROXY}?n=${i}`;
 const RADAR_FRAMES = 24;           // 1 = mais recente, 24 = mais antiga (1 quadro a cada 5 min)
 const REFRESH_MS = 5 * 60 * 1000;  // 5 minutos (mesmo ritmo do radar)

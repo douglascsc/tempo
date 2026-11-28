@@ -43,6 +43,7 @@ let radarVec = null;     // movimento da chuva em pixels/min (para a seta do min
 let radarLatest = null;  // imagem mais nova do radar (canvas) para o mini-radar
 
 let poaWarn = null;      // radar de POA fora do padrão (aviso)
+let poaStale = false;    // radar de POA atrasado na origem (Climatempo)
 let radarScore = null;   // acerto da previsão nos últimos dias (calculado pelo robô)
 
 // Resultado do robô do GitHub (scripts/nowcast), repassado pelo Worker: o celular não precisa calcular
@@ -52,13 +53,15 @@ async function serverNowcast() {
   if (j.status === "formato") { poaWarn = j.motivo || "imagem fora do padrão"; return null; }
   poaWarn = null;
   const age = Date.now() / 1000 - (j.time || 0);
+  // robô rodou há pouco mas a imagem é velha: a Climatempo está atrasada, não adianta baixar de novo aqui
+  poaStale = j.status === "ok" && age > SERVER_MAX_AGE_MIN * 60 && Date.now() - Date.parse(j.gerado) < 12 * 60e3;
   if (j.status !== "ok" || age > SERVER_MAX_AGE_MIN * 60) return null;
   return { src: "poa", ...j };
 }
 
 // Calcula aqui mesmo: radar de POA (se o robô estiver atrasado) ou RainViewer (reserva)
 async function localNowcast() {
-  if (POA_PROXY && !poaWarn) {
+  if (POA_PROXY && !poaWarn && !poaStale) {
     try {
       const past = await poaFrames();
       const age = past.length ? Date.now() / 1000 - past.at(-1).time : 1e9;
@@ -78,6 +81,7 @@ async function localNowcast() {
 async function runNowcast(attempt = 1) {
   try {
     let r = null;
+    poaStale = false;
     if (POA_PROXY) { try { r = await serverNowcast(); } catch (e) { console.warn("robô do radar indisponível", e); } }
     if (!r) r = await localNowcast();
     const ageMin = Math.max(0, Math.round((Date.now() / 1000 - r.time) / 60));
