@@ -112,7 +112,9 @@ async function runNowcast(attempt = 1) {
     radarMotion = { src: r.src, server: !r.latest, time: new Date(r.time * 1000), ageMin, speed: m.speed, from: m.from };
     radarVec = m.from ? { vx: m.vx, vy: m.vy } : null;
     radarLatest = r.src === "rv" ? { cv: r.latest.cv, ox: r.latest.ox, oy: r.latest.oy } : null;
-    CITIES.forEach(c => nowcast[c.id] = r.cities[c.id] ? finishCity(r.cities[c.id], ageMin) : { error: true });
+    // base: momento do cálculo; os minutos (firstMin, endMin, eta) contam a partir dele
+    const base = Date.now();
+    CITIES.forEach(c => nowcast[c.id] = r.cities[c.id] ? { ...finishCity(r.cities[c.id], ageMin), base } : { error: true });
 
     // previsão desenhada: imagem da chuva + quanto ela anda (graus por minuto)
     let img = null, t0 = r.time * 1000;
