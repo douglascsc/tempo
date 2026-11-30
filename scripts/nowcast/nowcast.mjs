@@ -241,6 +241,7 @@ for (const p of lv.pend || []) {
     const c = CITIES.find(x => x.id === cid); if (!c) continue;
     const obs = win.some(f => { const k = coneAt(f, f.geo.x(c.lon), f.geo.y(c.lat), null, 0, f.geo.pxKm); return k && isRain(k[0], k[1], f.geo.pxKm); });
     VARIANTES.forEach((v, i) => {
+      if (i >= bits.length) return; // previsão feita antes de este método existir
       const pr = bits[i] === "1", a = day[v] ||= [0, 0, 0, 0];
       a[pr && obs ? 0 : pr ? 1 : obs ? 2 : 3]++; // acerto, alarme falso, chuva perdida, seco certo
     });
@@ -255,18 +256,32 @@ const { rk, chuvas } = ranking(Object.fromEntries(Object.entries(lvDias).filter(
 const notas = Object.fromEntries(rk.map(r => [r[0], r[1]]));
 let novo = metodo;
 const hist = estado.metodo_hist || [];
-if (rk.length && chuvas >= MIN_CHUVAS_TROCA && rk[0][0] !== metodo && rk[0][1] >= (notas[metodo] || 0) + MARGEM_TROCA) {
-  novo = rk[0][0];
-  hist.push({ t: Tn, de: metodo, para: novo, nota_de: notas[metodo] || 0, nota_para: rk[0][1], chuvas });
+// só entram na disputa métodos já conferidos em pelo menos MIN_CHUVAS_TROCA chuvas (os novos começam do zero);
+// enquanto o método em uso ainda não tem chuvas suficientes, ele fica (não perde para quem tem mais dados)
+const chuvasDe = r => r[2] + r[4];
+const aptos = rk.filter(r => chuvasDe(r) >= MIN_CHUVAS_TROCA);
+const atual = rk.find(r => r[0] === metodo);
+const atualApto = !!atual && chuvasDe(atual) >= MIN_CHUVAS_TROCA;
+if (aptos.length && atualApto && aptos[0][0] !== metodo && aptos[0][1] >= (notas[metodo] || 0) + MARGEM_TROCA) {
+  novo = aptos[0][0];
+  hist.push({ t: Tn, de: metodo, para: novo, nota_de: notas[metodo] || 0, nota_para: aptos[0][1], chuvas });
   log("aprendizado: troca de", metodo, "para", novo);
 }
-const infoMetodo = { ativo: metodo, desc: descMetodo(metodo), nota: notas[metodo] ?? null, chuvas, min: MIN_CHUVAS_TROCA,
+// uma vez só: liga os dois ajustes contra avisos falsos (limite pelo tamanho e confirmação) no método escolhido;
+// depois o aprendizado compara com e sem eles e fica com o que acertar mais
+if (!estado.mig_sc && !/_s1|_c1/.test(novo) && VARIANTES.includes(novo + "_s1_c1")) {
+  hist.push({ t: Tn, de: novo, para: novo + "_s1_c1", nota_de: notas[novo] || 0, nota_para: null, chuvas, motivo: "ajustes contra avisos falsos" });
+  log("aprendizado: liga limite pelo tamanho e confirmação:", novo + "_s1_c1");
+  novo += "_s1_c1";
+}
+const infoMetodo = { ativo: metodo, desc: descMetodo(metodo), nota: notas[metodo] ?? null, chuvas,
+  chuvas_ativo: atual ? chuvasDe(atual) : 0, min: MIN_CHUVAS_TROCA,
   proximo: novo !== metodo ? novo : null,
-  top: rk.slice(0, 3).map(r => [...r, descMetodo(r[0])]),
+  top: (aptos.length ? aptos : rk).slice(0, 3).map(r => [...r, descMetodo(r[0])]),
   hist: hist.slice(-3).map(x => ({ ...x, desc_de: descMetodo(x.de), desc_para: descMetodo(x.para) })) };
 
 const acerto = scoreSummary(dias);
 save({ v: 1, status: "ok", gerado: new Date(now).toISOString(), ...res, acerto, metodo: infoMetodo,
   clutter: { pontos: clutPx, imagens: clut.n, min: CLUT_MIN_IMAGENS } },
-  { last: Tn, status: "ok", pend: pendOut, dias, clut, lv: { pend: lvPend, dias: lvDias }, metodo: novo, metodo_hist: hist.slice(-10) });
+  { last: Tn, status: "ok", pend: pendOut, dias, clut, lv: { pend: lvPend, dias: lvDias }, metodo: novo, metodo_hist: hist.slice(-10), mig_sc: 1 });
 log("ok · acerto 0–30 min:", JSON.stringify(acerto.blocos[0]));

@@ -62,7 +62,7 @@ function modelWetNextHour(f) {
 // quando os dois discordam, a página avisa em vez de mostrar duas respostas diferentes.
 function confidence(n, f) {
   if (!n || n.error) return null;
-  const radarWet = n.firstMin != null, modelWet = modelWetNextHour(f);
+  const radarWet = n.firstMin != null && n.firstMin <= 60, modelWet = modelWetNextHour(f);
   if (radarWet === modelWet) return { ok: true, txt: `${uIcon("check")} radar e previsão do modelo concordam` };
   return { ok: false, txt: radarWet
     ? `${uIcon("alert")} O radar vê chuva chegando, mas o modelo não previa: confiança média`
@@ -150,6 +150,8 @@ function nowcastHtml(n) {
   // a imagem do radar tem alguns minutos: chuva a poucos km pode já estar chegando
   if (n.firstMin === 0 && n.nearKm != null && n.nearKm >= 2) head = `${wIcon("rain", "w-in")} <b>Chuva chegando agora</b> — ${intensity(n.firstDbz)[1]}`;
   else if (n.firstMin === 0) head = `${wIcon("rain", "w-in")} <b>Possível chuva agora</b> — ${intensity(n.firstDbz)[1]}`;
+  // mais de 1 h à frente a previsão erra muito (a chuva muda de forma, se desfaz ou desvia): só "pode chegar"
+  else if (n.firstMin != null && n.firstMin > 60) head = `${wIcon("partly", "w-in")} <b>Chuva pode chegar por volta das ${atMin(n, n.firstMin)}</b> — incerto, mais de 1 h à frente`;
   else if (n.firstMin != null && n.confirmed === false) head = `${wIcon("partly", "w-in")} <b>Chuva pode chegar por volta das ${atMin(n, n.firstMin)}</b> — aguardando a próxima imagem do radar para confirmar`;
   else if (n.firstMin != null) head = `${wIcon("rain", "w-in")} <b>Possível chuva por volta das ${atMin(n, n.firstMin)}</b> — ${intensity(n.firstDbz)[1]}`;
   else head = `${wIcon("partly", "w-in")} <b>Sem sinal de chuva</b> nas próximas 2 h`;
@@ -201,9 +203,11 @@ function nowcastHtml(n) {
       <div class="nc-blocks">${n.blocks.map((v, i) => {
         const t = NC_LABELS[i];
         if (v == null) return `<div class="far out"><div class="muted nc-t">${t}</div><span class="sq sq-out"></span><div class="muted">fora do alcance</div></div>`;
+        if (n.unc && n.unc[i]) return `<div class="far unc"><div class="muted nc-t">${t}</div><span class="sq sq-unc"></span><div class="muted">incerta</div></div>`;
         const [, lbl, col] = intensity(v);
-        return `<div${i >= 2 ? ' class="far"' : ""}><div class="muted nc-t">${t}</div><span class="sq" style="background:${col}"></span><div>${lbl}</div></div>`;
+        return `<div${i >= 2 ? ' class="far"' : ""}><div class="muted nc-t">${t}</div><span class="sq" style="background:${col}"></span><div>${lbl}${i >= 2 && v >= RAIN_DBZ ? "?" : ""}</div></div>`;
       }).join("")}</div>
+      ${n.blocks.some((v, i) => i >= 2 && v >= RAIN_DBZ) || (n.unc && n.unc.some(Boolean)) ? `<div class="nc-note muted">Depois de 1 h a previsão erra mais: use como alerta, não como certeza${n.unc && n.unc.some(Boolean) ? ". “Incerta”: há chuva vindo, mas pequena demais para durar até aqui ou ainda não confirmada pelo radar" : ""}.</div>` : ""}
     </div>`;
 }
 
@@ -254,7 +258,8 @@ function renderCards() {
 // Pílula no botão da cidade: cor da intensidade e em quanto tempo a chuva chega (radar, próximas 2 h)
 function selRain(c) {
   const n = nowcast[c.id];
-  if (!n || n.error || n.firstMin == null || n.confirmed === false) return ""; // sem pílula enquanto não confirma
+  // sem pílula enquanto não confirma ou se a chuva só chegaria daqui a mais de 1 h (previsão incerta)
+  if (!n || n.error || n.firstMin == null || n.confirmed === false || leftMin(n, n.firstMin) > 60) return "";
   const [, lbl, col] = intensity(n.firstDbz);
   const left = leftMin(n, n.firstMin);
   const when = left === 0 ? uIcon("drop") : `${left}′`; // chovendo agora: só a gota

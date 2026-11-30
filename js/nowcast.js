@@ -222,7 +222,9 @@ function renderScore() {
   // aprendizado: método em uso e quanto falta para o robô começar a escolher sozinho
   const L = radarLearn, lm = L && L.metodo;
   const learn = lm ? `<div class="muted">${uIcon("sparkle")} Método em uso: ${lm.desc}` +
-    (lm.chuvas < lm.min ? ` · aprendendo (${lm.chuvas} de ${lm.min} chuvas para começar a escolher sozinho)` : lm.nota != null ? ` · nota ${Math.round(lm.nota)} de 100` : "") +
+    (lm.chuvas < lm.min ? ` · aprendendo (${lm.chuvas} de ${lm.min} chuvas para começar a escolher sozinho)`
+      : lm.chuvas_ativo != null && lm.chuvas_ativo < lm.min ? ` · método novo, juntando dados (${lm.chuvas_ativo} de ${lm.min} chuvas para comparar com os outros)`
+      : lm.nota != null ? ` · nota ${Math.round(lm.nota)} de 100` : "") +
     (lm.hist && lm.hist.length ? ` · última troca: ${new Date(lm.hist.at(-1).t * 1000).toLocaleDateString("pt-BR")}` : "") +
     (L.clutter && L.clutter.imagens >= L.clutter.min ? ` · ${L.clutter.pontos} ecos fixos ignorados` : "") + `</div>` : "";
   const tot = s ? s.blocos.reduce((a, b) => a + b.hits + b.misses, 0) : 0;
