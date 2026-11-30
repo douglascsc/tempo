@@ -89,7 +89,8 @@ function applyClutter(clut, frames) {
 }
 
 // ----- aprendizado: nota de cada método (chuva na cidade em até 60 min), últimos 21 dias -----
-const MIN_CHUVAS_TROCA = 15, MARGEM_TROCA = 3;
+// 10 chuvas para começar a escolher (antes 15); depois continua conferindo e troca de novo se outro passar à frente
+const MIN_CHUVAS_TROCA = 10, MARGEM_TROCA = 3;
 function ranking(dias21) {
   const tot = {};
   for (const d of Object.values(dias21)) for (const [v, c] of Object.entries(d)) {
