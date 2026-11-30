@@ -38,9 +38,17 @@ addEventListener("online", () => refresh());
 // Horários relativos ("há X min") avançam sozinhos, sem recarregar a página
 function tickClock() {
   const st = document.getElementById("updated");
-  // horário da busca + horário da imagem do radar usada nos cálculos (não são o mesmo)
-  if (lastOk && st.className === "muted") st.textContent = "Atualizado " + atAgo(lastOk) +
-    (radarMotion ? ` · radar das ${hhmm(radarMotion.time)} (${agoTxt(radarMotion.time)})` : "");
+  // horário da busca + horário da imagem mais nova do radar (a do mini-radar) e, se o robô ainda
+  // não processou essa imagem, o horário da imagem usada nos cálculos
+  if (lastOk && st.className === "muted") {
+    let txt = "";
+    if (radarMotion) {
+      const img = radarImgTime && radarImgTime > radarMotion.time ? radarImgTime : radarMotion.time;
+      txt = ` · radar das ${hhmm(img)} (${agoTxt(img)})`;
+      if (img - radarMotion.time >= 60e3) txt += ` · previsão calculada com o das ${hhmm(radarMotion.time)}`;
+    }
+    st.textContent = "Atualizado " + atAgo(lastOk) + txt;
+  }
   renderRadarMotion();
 }
 setInterval(tickClock, 30000);

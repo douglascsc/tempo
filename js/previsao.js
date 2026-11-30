@@ -166,7 +166,8 @@ function nowcastHtml(n) {
     : n.nearKm < 2 ? (n.firstMin === 0 ? "sobre a cidade" : "sobre a cidade na última imagem, já passando") : `<b>${Math.round(n.nearKm)} km</b> ao ${n.nearDir}`;
 
   // 4) quanto choveu nas últimas ~2 h
-  const pastTxt = n.pastMm >= 0.1 ? `Choveu ~${fmtMm(n.pastMm)} mm nas últimas ${n.pastHours} h` : `Sem chuva nas últimas ${n.pastHours} h`;
+  // "Sem chuva nas últimas X h" não acrescenta nada: só mostra quando choveu
+  const pastTxt = n.pastMm >= 0.1 ? `Choveu ~${fmtMm(n.pastMm)} mm nas últimas ${n.pastHours} h` : "";
 
   // 5) célula forte (intensa ou mais) até 50 km
   let cellHtml = "";
@@ -188,11 +189,11 @@ function nowcastHtml(n) {
       <div class="nc-near">Chuva mais próxima: ${near}${spread ? ` · ${spread}` : ""}</div>
       ${n.mov === "vento" && n.from ? `<div class="nc-move">${uIcon("compass")} Pouca chuva no radar para medir o movimento; pelo vento previsto a ~3 km de altura, ela iria de <b>${n.from}</b> para <b>${toDir(n.from)}</b>, a ~${Math.round(n.speed)} km/h</div>`
         : (n.from || radarMotion?.from) ? `<div class="nc-move">${uIcon("compass")} A chuva ${n.from ? "perto daqui " : ""}está andando de <b>${n.from || radarMotion.from}</b> para <b>${toDir(n.from || radarMotion.from)}</b>, a ~${Math.round(n.from ? n.speed : radarMotion.speed)} km/h</div>` : ""}
-      <div class="nc-past muted">${pastTxt} (estimativa do radar)</div>
+      ${pastTxt ? `<div class="nc-past muted">${pastTxt} (estimativa do radar)</div>` : ""}
       ${cellHtml}
     </div>
     <div class="nc-tl">
-      <div class="nc-lbl">Próximas 2 h em min (tendência)${radarMotion ? ` <span class="muted">· radar às ${hhmm(radarMotion.time)}</span>` : ""}</div>
+      <div class="nc-lbl">Próximas 2 h em min (tendência)${radarMotion ? ` <span class="muted">· calculado com o radar das ${hhmm(radarMotion.time)}</span>` : ""}</div>
       <div class="nc-blocks">${n.blocks.map((v, i) => {
         const t = NC_LABELS[i];
         if (v == null) return `<div class="far out"><div class="muted nc-t">${t}</div><span class="sq sq-out"></span><div class="muted">fora do alcance</div></div>`;

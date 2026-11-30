@@ -12,6 +12,7 @@ const xToLon = x => x / WORLD * 360 - 180;
 const yToLat = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / WORLD))) * 180 / Math.PI;
 const PX_KM = 40075 * Math.cos(29.8 * Math.PI / 180) / WORLD; // ~1,06 km por pixel
 let nowcast = {}, radarMotion = null;
+let radarImgTime = null; // horário da imagem mais nova do radar de POA (a que o mini-radar mostra)
 
 // O RainViewer usa outra escala de cores: converte o dBZ dele para a escala da legenda de POA
 // pela cor (azul -> fraca, amarelo/laranja -> moderada, vermelho -> intensa, rosa/branco -> muito intensa),
@@ -115,13 +116,15 @@ async function runNowcast(attempt = 1) {
 
     // previsão desenhada: imagem da chuva + quanto ela anda (graus por minuto)
     let img = null, t0 = r.time * 1000;
-    if (m.shift && r.src === "poa") {
-      // resultado do robô: só a imagem mais nova é baixada (a mesma que a aba Climatempo mostra)
+    radarImgTime = null;
+    if (r.src === "poa") {
+      // resultado do robô: só a imagem mais nova é baixada (a mesma que a aba Climatempo e o mini-radar mostram)
       let L = r.latest;
       if (!L || !L.images) {
         try { L = await poaFrame(await (await fetchWithTimeout(frames[1] || poaUrl(1), 20000)).blob(), true); } catch (e) { L = null; }
       }
-      if (L && L.images) { img = { url: L.images.rain, base: L.images.base, bounds: RADAR_BOUNDS, ct: true }; if (L.time) t0 = L.time * 1000; }
+      if (L && L.time) radarImgTime = new Date(L.time * 1000);
+      if (m.shift && L && L.images) { img = { url: L.images.rain, base: L.images.base, bounds: RADAR_BOUNDS, ct: true }; if (L.time) t0 = L.time * 1000; }
     } else if (m.shift) {
       const G = r.latest, geo = G.geo;
       img = { url: G.cv.toDataURL(), bounds: { north: geo.lat(0), south: geo.lat(G.H), west: geo.lon(0), east: geo.lon(G.W) } };
@@ -134,7 +137,7 @@ async function runNowcast(attempt = 1) {
     // (o limite do RainViewer é por minuto, então a 2ª tentativa espera mais)
     if (attempt < 3) { await new Promise(r => setTimeout(r, attempt === 1 ? 3000 : 40000)); return runNowcast(attempt + 1); }
     CITIES.forEach(c => nowcast[c.id] = { error: true });
-    radarMotion = null;
+    radarMotion = null; radarImgTime = null;
   }
   renderRadarMotion();
 }
@@ -221,7 +224,7 @@ function renderScore() {
     (lm.hist && lm.hist.length ? ` · última troca: ${new Date(lm.hist.at(-1).t * 1000).toLocaleDateString("pt-BR")}` : "") +
     (L.clutter && L.clutter.imagens >= L.clutter.min ? ` · ${L.clutter.pontos} ecos fixos ignorados` : "") + `</div>` : "";
   const tot = s ? s.blocos.reduce((a, b) => a + b.hits + b.misses, 0) : 0;
-  if (!s || tot < 5) { el.innerHTML = (s ? `${uIcon("info")} Acerto da previsão: ainda juntando dados${s.dias ? ` (${s.dias} ${s.dias > 1 ? "dias" : "dia"})` : ""}` : "") + learn; return; }
+  if (!s || tot < 5) { el.innerHTML = ((s ? `${uIcon("info")} Acerto da previsão: ainda juntando dados${s.dias ? ` (${s.dias} ${s.dias > 1 ? "dias" : "dia"})` : ""}` : "") + learn) || "Ainda sem dados."; return; }
   const pct = (a, b) => (b ? `${Math.round(a / b * 100)}%` : "–");
   const lbl = ["0–30", "30–60", "60–90", "90–120"];
   el.innerHTML = `${uIcon("info")} <b>Acerto da previsão</b> (últimos ${s.dias} dias, todas as cidades): quando choveu, foi avisado ` +
