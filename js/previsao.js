@@ -10,10 +10,39 @@ async function loadForecast() {
     forecast_days: 5,
     timezone: "America/Sao_Paulo",
   });
-  const data = await (await fetchWithTimeout("https://api.open-meteo.com/v1/forecast?" + params, 20000)).json();
-  const list = Array.isArray(data) ? data : [data];
-  CITIES.forEach((c, i) => forecasts[c.id] = list[i]);
+  try {
+    const data = await (await fetchWithTimeout("https://api.open-meteo.com/v1/forecast?" + params, 20000)).json();
+    const list = Array.isArray(data) ? data : [data];
+    if (list.length !== CITIES.length || list.some(f => !f || !f.hourly)) throw new Error("Open-Meteo: resposta incompleta");
+    CITIES.forEach((c, i) => forecasts[c.id] = list[i]);
+    forecastAt = new Date();
+    forecastSaved = false;
+    forecastDown = false;
+    // guarda a última previsão boa: se a Open-Meteo cair, o site mostra esta com o horário
+    localStorageSet(FC_KEY, JSON.stringify({ t: forecastAt.getTime(), d: forecasts }));
+  } catch (e) {
+    // a página ainda não tem previsão: tenta a última salva neste aparelho (até FC_MAX_AGE_H horas)
+    if (!Object.keys(forecasts).length) {
+      let s = null;
+      try { s = JSON.parse(localStorageGet(FC_KEY)); } catch {}
+      if (s && s.d && Date.now() - s.t < FC_MAX_AGE_H * 3600e3 && CITIES.every(c => s.d[c.id]?.hourly)) {
+        CITIES.forEach(c => forecasts[c.id] = s.d[c.id]);
+        forecastAt = new Date(s.t);
+        forecastSaved = true;
+      }
+    }
+    forecastDown = !Object.keys(forecasts).length;
+    throw e;
+  }
 }
+
+// Última previsão boa da Open-Meteo, para quando ela estiver fora do ar
+const FC_KEY = "previsao";
+const FC_MAX_AGE_H = 48;  // mais velha que isso não serve: o site mostra só o radar
+let forecastAt = null;    // horário da previsão que está na tela
+let forecastSaved = false; // true = veio do aparelho, não da Open-Meteo agora
+let forecastDown = false;  // Open-Meteo fora do ar e nada salvo: a página mostra só o radar de POA
+const savedTxt = () => `previsão salva às ${hhmm(forecastAt)}${forecastAt.toDateString() !== new Date().toDateString() ? ` de ${forecastAt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}` : ""}`;
 
 // Frase direta: está chovendo? quando começa/para?
 function summarize(f) {
@@ -215,8 +244,8 @@ function nowcastHtml(n) {
 function renderCards() {
   const box = document.getElementById("cards"), det = document.getElementById("details");
   const c = CITIES.find(x => x.id === selected), f = forecasts[c.id];
-  if (!f) return;
-  const a = stormAlert(f);
+  if (!f && !forecastDown) return; // ainda carregando
+  const a = f ? stormAlert(f) : null;
   const alertHtml = a && a.level
     ? `<div class="alert lv${a.level}">${a.level === 2 ? "<b>Risco de temporal</b><br>" : ""}${a.items.join("<br>")}</div>`
     : (a ? `<div class="sub">${uIcon("wind")} Rajadas até ${a.maxGust} km/h nas próximas 12 h</div>` : `<div class="sub">Sem alertas nas próximas 12 h</div>`);
@@ -233,21 +262,32 @@ function renderCards() {
           <span class="mini-zoom">${uIcon("search")}</span></button>
         ${frames[1] ? `<span class="ct-time-sm" style="background-image:url('${frames[1]}')" role="img" aria-label="Horário da imagem do mini-radar"></span>` : ""}
       </div>
-      <div class="wx-mm"><div class="muted">hoje</div>
+      ${f ? `<div class="wx-mm"><div class="muted">hoje</div>
         <div><span class="nw">máx <b>${deg(f.daily.temperature_2m_max[0])}</b></span></div>
-        <div><span class="nw">mín <b>${deg(f.daily.temperature_2m_min[0])}</b></span></div></div>
+        <div><span class="nw">mín <b>${deg(f.daily.temperature_2m_min[0])}</b></span></div></div>` : ""}
     </div>
     ${nowcastHtml(nowcast[c.id])}
     ${srcLine(`mini-radar: radar de Porto Alegre, imagem da ${SRC.ct} (horário embaixo dele) ·
       chuva nas próximas 2 h, distâncias, mm e direção: ${radarMotion?.src === "rv" ? `radar ${SRC.rv}${POA_PROXY ? ` (radar de POA ${poaWarn ? "fora do padrão" : poaStale ? "atrasado na Climatempo" : "indisponível"} no momento)` : ""}` : `radar de Porto Alegre (${SRC.ct})${radarMotion?.server ? ", calculado a cada 5 min" : ""}`}${radarMotion ? ` (imagem às ${hhmm(radarMotion.time)})` : ""}, mm são estimativa ·
-      máx/mín: previsão do tempo ${SRC.om} · cores: Defesa Civil · avisos: ${SRC.inmet}`)}
+      ${f ? `máx/mín: previsão do tempo ${SRC.om}${forecastSaved ? ` (${savedTxt()})` : ""} · ` : ""}cores: Defesa Civil · avisos: ${SRC.inmet}`)}
   </article>`;
   ctCrop(box.querySelector(".ct-mini"), c);
 
+  // Open-Meteo fora do ar e nada salvo: fica só o que vem do radar de POA
+  if (!f) {
+    det.innerHTML = `<article class="card wide-det"><div class="det-side">
+      <h3 class="city"><span><span class="dot" style="background:${c.color}"></span>${c.name}</span></h3>
+      <div class="stale-badge">${uIcon("alert")} Previsão do tempo (Open-Meteo) fora do ar</div>
+      <div class="sub">Alertas de trovoada e rajada, os 5 dias e o gráfico voltam quando ela responder. O radar acima continua funcionando.
+        <button class="linkbtn" onclick="refresh()">Tentar de novo</button></div>
+    </div></article>`;
+    return;
+  }
   det.innerHTML = `<article class="card wide-det">
     <div class="det-side">
       <h3 class="city"><span><span class="dot" style="background:${c.color}"></span>${c.name}</span></h3>
       ${alertHtml}
+      ${forecastSaved ? `<div class="stale-badge">${uIcon("alert")} Open-Meteo fora do ar: ${savedTxt()}</div>` : ""}
     </div>
     ${daysHtml(f)}
     ${srcLine(`previsão do tempo ${SRC.om} (alertas de trovoada e rajada e os 5 dias)`)}
@@ -299,7 +339,7 @@ function selectCity(id) {
   if (location.hash.slice(1) !== c.slug) history.replaceState(null, "", "#" + c.slug);
   document.title = `Vai chover em ${c.name}?`;
   renderCitySel();
-  if (Object.keys(forecasts).length) { renderCards(); renderChart(); }
+  if (Object.keys(forecasts).length || forecastDown) { renderCards(); renderChart(); }
   applyZoom();
   updateRiver();
 }

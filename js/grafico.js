@@ -46,9 +46,11 @@ function renderNext12() {
 }
 
 function renderChart() {
-  renderNext12();
   const c = CITIES.find(x => x.id === selected);
   const f = forecasts[c.id];
+  // sem previsão (Open-Meteo fora do ar e nada salvo): esconde as 12 h e o gráfico
+  document.getElementById("next12").hidden = document.getElementById("chartPanel").hidden = !f && forecastDown;
+  renderNext12();
   if (!f) return;
   const now = Date.now();
   const h = f.hourly.time.map((t, i) => ({

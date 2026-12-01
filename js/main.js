@@ -8,22 +8,30 @@ async function refresh() {
   if (riverOf(selected)) loadRiver();
   loadInmet().then(renderCards); // avisos do INMET chegam por fora, sem segurar o resto
   const st = document.getElementById("updated");
+  let ok = true;
   try {
     await loadForecast();
-    renderCards();
-    renderChart();
-    runNowcast().then(() => { renderCards(); renderCitySel(); tickClock(); }); // pílulas de chuva no seletor
     lastOk = new Date();
+  } catch (e) {
+    ok = false;
+    console.error(e);
+  }
+  // com ou sem previsão: os cartões e o radar de POA aparecem do mesmo jeito
+  renderCards();
+  renderChart();
+  runNowcast().then(() => { renderCards(); renderCitySel(); tickClock(); }); // pílulas de chuva no seletor
+  if (ok) {
     st.className = "muted";
     tickClock();
     if (!navigator.onLine) showOffline();
-  } catch (e) {
-    // erro: avisa se os dados na tela estão velhos e oferece tentar de novo
-    st.className = "stale-msg";
-    st.innerHTML = (lastOk ? `${uIcon("alert")} Sem atualização desde ${hhmm(lastOk)} (${agoTxt(lastOk)})` : `${uIcon("alert")} Não foi possível buscar a previsão`) +
-      ` <button class="linkbtn" onclick="refresh()">Tentar de novo</button>`;
-    console.error(e);
+    return;
   }
+  // Open-Meteo falhou: diz o que está na tela (previsão velha/salva ou só o radar) e oferece tentar de novo
+  st.className = "stale-msg";
+  st.innerHTML = `${uIcon("alert")} ` + (forecastAt
+    ? `Previsão do tempo fora do ar: mostrando a ${forecastSaved ? savedTxt().replace("previsão ", "") : `das ${hhmm(forecastAt)}`} (${agoTxt(forecastAt)}) · o radar segue atualizando`
+    : "Previsão do tempo fora do ar: mostrando só o radar de POA") +
+    ` <button class="linkbtn" onclick="refresh()">Tentar de novo</button>`;
 }
 
 // Sem internet: o site instalado abre com os últimos dados salvos, e avisa isso
