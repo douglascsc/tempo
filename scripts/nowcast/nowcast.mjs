@@ -194,7 +194,7 @@ const metodo = VARIANTES.includes(estado.metodo) ? estado.metodo : METODO_PADRAO
 let vento = null;
 try {
   const q = new URLSearchParams({ latitude: CITIES.map(c => c.lat).join(","), longitude: CITIES.map(c => c.lon).join(","),
-    hourly: "wind_speed_700hPa,wind_direction_700hPa", forecast_days: 2, past_days: 1, timezone: "America/Sao_Paulo" });
+    hourly: "wind_speed_700hPa,wind_direction_700hPa,cape", forecast_days: 2, past_days: 1, timezone: "America/Sao_Paulo" });
   const r = await fetch("https://api.open-meteo.com/v1/forecast?" + q, { signal: AbortSignal.timeout(15000) });
   const j = await r.json(), list = Array.isArray(j) ? j : [j];
   vento = Object.fromEntries(CITIES.map((c, i) => [c.id, ventoDe(list[i] && list[i].hourly, f1.time)]));

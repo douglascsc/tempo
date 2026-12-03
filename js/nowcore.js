@@ -40,7 +40,10 @@ const descMetodo = nome => {
 // Até quantos minutos à frente uma chuva pode ser prevista, pelo tamanho dela (km² de chuva num raio de 10 km):
 // pancada pequena costuma se desfazer antes de chegar longe
 const LEAD_R_KM = 10;
-const leadMax = areaKm2 => areaKm2 < 30 ? 30 : areaKm2 < 120 ? 60 : Infinity;
+// Dia instável (CAPE alto, pancadas que nascem e morrem no lugar): a previsão vale para menos tempo à frente
+const CAPE_INST = 1000; // J/kg
+const CHANCE_MIN = 40;  // % dos métodos que precisam prever chuva para confirmar o aviso
+const leadMax = (areaKm2, inst = false) => inst ? (areaKm2 < 120 ? 30 : 60) : areaKm2 < 30 ? 30 : areaKm2 < 120 ? 60 : Infinity;
 const CONF_TOL = 10;   // confirmação: a imagem anterior previa chuva até 10 min antes ou depois
 const CONF_LIVRE = 10; // chuva a até 10 min (quase "agora") não precisa de confirmação
 
@@ -228,11 +231,14 @@ function ventoDe(h, t) {
   h.time.forEach((s, i) => { const d = Math.abs(Date.parse(s + ":00-03:00") / 1000 - t); if (d < bd) { bd = d; bi = i; } });
   if (bi < 0 || bd > 3 * 3600) return null;
   const kmh = h.wind_speed_700hPa[bi], dir = h.wind_direction_700hPa[bi];
-  return kmh == null || dir == null ? null : { kmh, dir };
+  // CAPE (instabilidade): o maior entre a hora atual e as 2 seguintes
+  const cape = h.cape ? Math.max(0, ...h.cape.slice(bi, bi + 3).filter(x => x != null)) : null;
+  if (kmh == null || dir == null) return cape == null ? null : { cape };
+  return { kmh, dir, cape };
 }
 // vento -> deslocamento em pixels/min (a chuva vai para onde o vento sopra; dir = de onde ele vem)
 function ventoVel(v, km) {
-  if (!v || v.kmh < 5) return null;
+  if (!v || v.kmh == null || v.kmh < 5) return null;
   const para = ((v.dir + 180) % 360) * Math.PI / 180, p = v.kmh / 60 / km;
   return { vx: Math.sin(para) * p, vy: -Math.cos(para) * p, n: 0, conf: 0 };
 }
@@ -285,6 +291,7 @@ function computeNowcast(past, cities, opts = {}) {
     // pouca chuva para medir o movimento: usa o vento previsto a ~3 km de altura
     if (!m && opts.vento && opts.vento[c.id]) { m = ventoVel(opts.vento[c.id], km); if (m) fonte = "vento"; }
     const vx = m ? m.vx : 0, vy = m ? m.vy : 0, mi = motionInfo(m, km);
+    const inst = !!(opts.vento && opts.vento[c.id] && opts.vento[c.id].cape >= CAPE_INST); // dia instável
     const up = k => [cx - vx * k, cy - vy * k]; // onde está hoje a chuva que chega daqui k min
     // fortalecendo ou enfraquecendo: a chuva que chega em ~15 min, agora x 20 min atrás
     let trend = null, taxa = 0;
@@ -305,7 +312,7 @@ function computeNowcast(past, cities, opts = {}) {
     // (na borda de uma chuva grande o círculo pega só um pedaço dela: olha também 15 min "atrás", no meio dela)
     for (let t = 0; t < TL_MIN; t += 5) {
       const okT = !moving || t <= CONF_LIVRE ||
-        t <= leadMax(Math.max(rainArea(N, ...up(t), rLead, km), rainArea(N, ...up(t + 15), rLead, km)));
+        t <= leadMax(Math.max(rainArea(N, ...up(t), rLead, km), rainArea(N, ...up(t + 15), rLead, km)), inst);
       for (let k = t; k < t + 5; k++) lim[k] = okT;
     }
     // confirmação: a imagem anterior também previa chuva para o mesmo horário (±10 min)?
@@ -368,11 +375,24 @@ function computeNowcast(past, cities, opts = {}) {
       spread: tot ? Math.round(wet / tot * 1000) / 1000 : 0,
       nearKm: best ? Math.round(best.dist * km * 10) / 10 : null,
       nearDir: best ? dirName(Math.atan2(best.i, -best.j) * 180 / Math.PI) : null,
-      speed: Math.round(mi.speed), from: mi.from,
+      speed: Math.round(mi.speed), from: mi.from, inst,
     };
-    if (opts.variantes) out.cities[c.id].pv = variantPreds(N, cx, cy, m, km, taxa, lim, P, dtp); // só para o robô (aprendizado)
+    if (opts.variantes) {
+      const pv = variantPreds(N, cx, cy, m, km, taxa, lim, P, dtp); // só para o robô (aprendizado)
+      out.cities[c.id].pv = pv;
+      // chance de chuva em até 1 h: quantos dos métodos (todas as variações) preveem chuva
+      out.cities[c.id].chance = Math.round(100 * pv.split("").filter(x => x === "1").length / pv.length);
+    }
   }
   return out;
+}
+
+// Janela de horário da chegada: a incerteza cresce com a antecedência (±5 min + 20% do tempo até lá),
+// em múltiplos de 5 min. null = sem chuva prevista ou já chovendo.
+function janelaDe(first) {
+  if (first == null || first === 0) return null;
+  const w = 5 + 0.2 * first;
+  return [Math.max(0, Math.floor((first - w) / 5) * 5), Math.ceil((first + w) / 5) * 5];
 }
 
 // Resumo de uma cidade para "agora" (ageMin = minutos desde a imagem)
@@ -410,16 +430,19 @@ function finishCity(d, ageMin) {
   // confirmado: já está chovendo, é chuva forte, ou a chegada é consistente: as imagens de ~15 e ~30 min
   // atrás levam a chuva até aqui no mesmo horário (±10 min) e ela não está enfraquecendo (03/12/2026)
   const perto = (p, tol) => p != null && Math.abs(p - ageMin - firstMin) <= tol;
+  // + chance (03/12/2026): pelo menos 40% dos métodos também preveem chuva em até 1 h (quando o robô calculou)
   const enfraquecendo = d.trend === "down" && firstMin != null && firstMin > 15;
+  const chanceOk = d.chance == null || firstMin == null || firstMin <= 10 || d.chance >= CHANCE_MIN;
   const confirmed = firstMin == null || firstMin === 0 || firstDbz >= CELL_DBZ || !("prevFirst" in d) ||
-    (perto(d.prevFirst, 10) && (d.prevFirst2 === undefined || perto(d.prevFirst2, 10)) && !enfraquecendo);
+    (perto(d.prevFirst, 10) && (d.prevFirst2 === undefined || perto(d.prevFirst2, 10)) && !enfraquecendo && chanceOk);
   let cell = null;
   if (d.cell) {
     const e = d.cell.eta45 == null ? null : d.cell.eta45 - ageMin;
     cell = { km: d.cell.km, max: d.cell.max, dir: d.cell.dir, eta: e == null || e >= 90 ? null : Math.max(0, e) };
   }
   return { blocks, okBlocks, unc, firstMin, firstDbz, endMin, mm, confirmed, trend: d.trend, pastMm: d.pastMm, pastHours: d.pastHours, cell,
-    spread: d.spread, nearKm: d.nearKm, nearDir: d.nearDir, from: d.from, speed: d.speed, mov: d.mov };
+    spread: d.spread, nearKm: d.nearKm, nearDir: d.nearDir, from: d.from, speed: d.speed, mov: d.mov,
+    chance: d.chance ?? null, inst: !!d.inst, janela: janelaDe(firstMin) };
 }
 
-if (typeof module !== "undefined") module.exports = { leadMax, ventoDe, ventoVel, computeNowcast, finishCity, sampleGrid, coneAt, isRain, dbzToMmH, DIRS, dirName, toDir, RAIN_DBZ, MOD_DBZ, CELL_DBZ, VARIANTES, METODO_PADRAO, parseMetodo, descMetodo };
+if (typeof module !== "undefined") module.exports = { janelaDe, CAPE_INST, leadMax, ventoDe, ventoVel, computeNowcast, finishCity, sampleGrid, coneAt, isRain, dbzToMmH, DIRS, dirName, toDir, RAIN_DBZ, MOD_DBZ, CELL_DBZ, VARIANTES, METODO_PADRAO, parseMetodo, descMetodo };
