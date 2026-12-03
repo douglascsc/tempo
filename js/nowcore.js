@@ -265,7 +265,9 @@ function computeNowcast(past, cities, opts = {}) {
   const r45 = Math.max(1, Math.round(2.7 / km));
   const i20 = Math.max(0, frameAt(past, 20)), dt20 = (N.time - past[i20].time) / 60;
   const P = past.length >= 2 ? past[past.length - 2] : null; // imagem anterior (confirmação)
-  const P2 = past.length >= 3 ? past[past.length - 3] : null; // a de antes dela (confirmação com 3 imagens)
+  // imagens de ~15 e ~30 min atrás (chegada consistente); no navegador (1 imagem a cada 10 min), ~20 min
+  const i15 = frameAt(past, 15) >= 0 ? frameAt(past, 15) : frameAt(past, 20), i30 = frameAt(past, 30);
+  const P15 = i15 >= 0 ? past[i15] : null, P30 = i30 >= 0 ? past[i30] : null;
   const rLead = Math.max(2, Math.round(LEAD_R_KM / km));
   const passo = past.length >= 2 ? (N.time - P.time) / 60 : 10;
   for (const c of cities) {
@@ -325,16 +327,18 @@ function computeNowcast(past, cities, opts = {}) {
       ok.push(rain && (!me.lim || lim[t]) && confOk(t) ? 1 : 0);
       if (eta45 == null && t < 120 && sampleGrid(N, x, y, r45, "max") >= CELL_DBZ) eta45 = t;
     }
-    // confirmação: a imagem anterior também mostrava a chuva vindo?
+    // chegada consistente (03/12/2026): as imagens de ~15 e ~30 min atrás, andando com o mesmo
+    // movimento, também levam a chuva até a cidade no mesmo horário (±10 min)? Chuva parada, andando
+    // mais devagar que o previsto ou desviando fica "empurrando" a chegada para frente e não confirma.
     // (minutos contados a partir do horário da imagem mais nova)
     let prevFirst = null;
-    if (P && m) {
-      const dtp = (N.time - P.time) / 60, f = firstRain(P, cx, cy, m, km, taxa, 150 + dtp, me);
+    if (P15 && m) {
+      const dtp = (N.time - P15.time) / 60, f = firstRain(P15, cx, cy, m, km, taxa, 150 + dtp, me);
       prevFirst = f == null ? null : Math.round(f - dtp);
     }
     let prevFirst2;
-    if (P2 && m) {
-      const dt2 = (N.time - P2.time) / 60, f = firstRain(P2, cx, cy, m, km, taxa, 150 + dt2, me);
+    if (P30 && m) {
+      const dt2 = (N.time - P30.time) / 60, f = firstRain(P30, cx, cy, m, km, taxa, 150 + dt2, me);
       prevFirst2 = f == null ? null : Math.round(f - dt2);
     }
     // chuva estimada nas últimas 2 h sobre a cidade
@@ -403,11 +407,12 @@ function finishCity(d, ageMin) {
     const s = w.slice(t, t + 5);
     if (s.every(x => x != null && x < RAIN_DBZ)) { endMin = t; break; }
   }
-  // confirmado: já está chovendo, é chuva forte, ou as duas imagens anteriores também mostravam a chuva vindo
-  // (chegada prevista até 10 min diferente da atual pela anterior e até 15 min pela de antes dela)
+  // confirmado: já está chovendo, é chuva forte, ou a chegada é consistente: as imagens de ~15 e ~30 min
+  // atrás levam a chuva até aqui no mesmo horário (±10 min) e ela não está enfraquecendo (03/12/2026)
   const perto = (p, tol) => p != null && Math.abs(p - ageMin - firstMin) <= tol;
+  const enfraquecendo = d.trend === "down" && firstMin != null && firstMin > 15;
   const confirmed = firstMin == null || firstMin === 0 || firstDbz >= CELL_DBZ || !("prevFirst" in d) ||
-    (perto(d.prevFirst, 10) && (d.prevFirst2 === undefined || perto(d.prevFirst2, 15)));
+    (perto(d.prevFirst, 10) && (d.prevFirst2 === undefined || perto(d.prevFirst2, 10)) && !enfraquecendo);
   let cell = null;
   if (d.cell) {
     const e = d.cell.eta45 == null ? null : d.cell.eta45 - ageMin;
