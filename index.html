@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-title" content="Vai chover?">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<link rel="stylesheet" href="css/style.css?v=47">
+<link rel="stylesheet" href="css/style.css?v=48">
 </head>
 <body>
 <main>
@@ -57,7 +57,7 @@
       <label class="zoom"><span id="zoomIcon"></span><input type="range" id="zoom" min="1" max="4" step="0.1" value="1" aria-label="Zoom do radar"></label>
     </div>
     <div class="scale" aria-label="Escala de intensidade da chuva no radar, segundo a Defesa Civil">
-      <div><span class="sw sw1"></span><b>Fraca</b><small>azul e verde</small></div>
+      <div><span class="sw sw1"></span><b>Fraca</b><small>verde</small></div>
       <div><span class="sw sw2"></span><b>Moderada</b><small>amarelo e laranja</small></div>
       <div><span class="sw sw3"></span><b>Intensa</b><small>vermelho e rosa</small></div>
       <div><span class="sw sw4"></span><b>Muito intensa</b><small>roxo a preto</small></div>
@@ -117,12 +117,12 @@
     </table>
     <p><b>De onde vem cada parte da página</b></p>
     <ul>
-      <li><b>Cartão de cima</b> (chuva nas próximas 2 h, quando começa e termina, mm, se intensificando, chuva mais próxima, célula forte, chuva nas últimas 2 h e mini-radar): <b>radar RainViewer</b>. Os mm são estimativa.</li>
+      <li><b>Cartão de cima</b> (chuva nas próximas 2 h, quando começa e termina, mm, se intensificando, chuva mais próxima, célula forte, chuva nas últimas 2 h e mini-radar): <b>radar de Porto Alegre</b> (imagens da Climatempo); reserva: RainViewer. Os mm são estimativa.</li>
       <li><b>Máx/mín de hoje</b>: previsão do tempo.</li>
       <li><b>Radar animado</b>: Climatempo (radar de Porto Alegre, mais detalhado, pode atrasar) ou RainViewer (com horário exato, últimas 2 h e previsão desenhada das próximas 2 h).</li>
       <li><b>Previsão do tempo, hora a hora</b>, <b>gráfico de 48 h</b>, <b>janela seca</b>, <b>5 dias</b> e <b>alertas de trovoada e rajada</b>: previsão do tempo (Open-Meteo).</li>
       <li><b>Rio dos Sinos</b>: estações da ANA (nível medido a cada 5–15 min). Cota de inundação em Campo Bom: 6,80 m.</li>
-      <li><b>Cores e nomes da chuva</b> (fraca, moderada, intensa, muito intensa): escala da Defesa Civil.</li>
+      <li><b>Cores e nomes da chuva</b> (fraca, moderada, intensa, muito intensa): escala da Defesa Civil, pela legenda do radar de POA — verde = fraca (a partir de 15 dBZ; o azul do radar é garoa/ruído e não conta), amarelo/laranja = moderada (28), vermelho/rosa = intensa (44), roxo a preto = muito intensa (60).</li>
     </ul>
     <p><b>Na prática</b></p>
     <ul>
@@ -145,8 +145,8 @@
 
 <script src="js/config.js?v=49"></script>
 <script src="js/icones.js?v=43"></script>
-<script src="js/previsao.js?v=55"></script>
-<script src="js/grafico.js?v=44"></script>
+<script src="js/previsao.js?v=56"></script>
+<script src="js/grafico.js?v=45"></script>
 <script src="js/radar.js?v=47"></script>
 <script src="js/radarpoa.js?v=48"></script>
 <script src="js/nowcore.js?v=52"></script>

@@ -26,8 +26,9 @@ function chartSummary(c, h) {
 }
 
 // ----- 12 h em blocos de 1 h (previsão do tempo), depois das 2 h que o radar já cobre -----
-// mm/h -> escala da Defesa Civil, usando a mesma fórmula do radar (30 dBZ ≈ 2,7 mm/h; 45 dBZ ≈ 24 mm/h; 60 dBZ ≈ 205 mm/h)
-const mmToInt = mm => mm >= 205 ? INT[0] : mm >= 24 ? INT[1] : mm >= 2.7 ? INT[2] : mm >= 0.2 ? INT[3] : [0, "sem chuva", "var(--line)"];
+// mm/h -> escala da Defesa Civil, usando a mesma fórmula do radar nos limites da legenda de POA
+// (28 dBZ ≈ 2 mm/h moderada; 44 dBZ ≈ 20 mm/h intensa; 60 dBZ ≈ 205 mm/h muito intensa)
+const mmToInt = mm => mm >= 205 ? INT[0] : mm >= 20 ? INT[1] : mm >= 2 ? INT[2] : mm >= 0.2 ? INT[3] : [0, "sem chuva", "var(--line)"];
 
 function renderNext12() {
   const c = CITIES.find(x => x.id === selected), f = forecasts[c.id];

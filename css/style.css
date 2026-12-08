@@ -264,10 +264,10 @@ h3.wx-city { font-weight: 400; color: var(--muted); }
 .scale > div { display: flex; flex-direction: column; }
 .scale small { color: var(--muted); font-size: .72rem; }
 .sw { display: block; height: 10px; border-radius: 4px; margin-bottom: 4px; }
-.sw1 { background: linear-gradient(90deg, #00d7f0, #0a64ff, #0a3c8c, #00a046, #5ad25a); }
-.sw2 { background: linear-gradient(90deg, #ffee00, #ffc000, #ff8c00); }
-.sw3 { background: linear-gradient(90deg, #ff3c00, #c80000, #ff50c8); }
-.sw4 { background: linear-gradient(90deg, #b43cff, #5a0096, #000); }
+.sw1 { background: linear-gradient(90deg, #00dd00, #00bb00, #009600, #7dc600); }
+.sw2 { background: linear-gradient(90deg, #fdf900, #eed300, #eeb200, #fd9500, #ff4700); }
+.sw3 { background: linear-gradient(90deg, #fa0000, #df0000, #c00000, #e50095, #ec10f5); }
+.sw4 { background: linear-gradient(90deg, #ae43d4, #5c3379, #000); }
 .scale-src { font-size: .75rem; margin-top: 4px; }
 
 /* cartão de cima: a cidade é identificada pela borda colorida (mesma cor do seletor) */

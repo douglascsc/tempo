@@ -15,7 +15,7 @@ let nowcast = {}, radarMotion = null;
 let radarImgTime = null; // horário da imagem mais nova do radar de POA (a que o mini-radar mostra)
 
 // O RainViewer usa outra escala de cores: converte o dBZ dele para a escala da legenda de POA
-// pela cor (azul -> fraca, amarelo/laranja -> moderada, vermelho -> intensa, rosa/branco -> muito intensa),
+// pela cor (azul/verde -> fraca, amarelo/laranja -> moderada, vermelho -> intensa, rosa/branco -> muito intensa),
 // para os mesmos limites valerem nas duas fontes
 function rvToPoa(d) {
   if (d < 15) return 0;
