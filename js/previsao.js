@@ -211,7 +211,7 @@ function nowcastHtml(n) {
   // 5) célula forte (intensa ou mais) até 50 km
   let cellHtml = "";
   if (n.cell) {
-    const k = n.cell, hail = k.max >= 55;
+    const k = n.cell, hail = k.max >= 60; // roxo da legenda = muito intensa (Defesa Civil)
     const what = `${hail ? "Célula muito forte" : "Célula de chuva intensa"}`;
     const where = k.km < 2 ? "sobre a cidade" : `a ${Math.round(k.km)} km ao ${k.dir}`;
     const when = k.km < 2 ? "" : k.eta != null ? `, chega por volta das ${atMin(n, k.eta)}` : ", sem previsão de chegar aqui";

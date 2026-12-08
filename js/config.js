@@ -62,7 +62,7 @@ const hhmm = d => d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-di
 // Rodapé "Fonte:" de cada card
 const SRC = {
   rv: '<a href="https://www.rainviewer.com/" target="_blank" rel="noopener">RainViewer</a>',
-  ct: '<a href="https://www.climatempo.com.br/" target="_blank" rel="noopener">Climatempo</a>',
+  ct: '<a href="https://radar-poa-13561874921.us-east1.run.app/" target="_blank" rel="noopener">Climatempo</a>',
   om: '<a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>',
   osm: '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
   inmet: '<a href="https://alertas2.inmet.gov.br/" target="_blank" rel="noopener">INMET</a>',
