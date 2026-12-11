@@ -187,6 +187,7 @@ function nowcastHtml(n) {
   else if (n.firstMin === 0) head = `${wIcon("rain", "w-in")} <b>Possível chuva agora</b> — ${intAviso(n)}`;
   // mais de 1 h à frente a previsão erra muito (a chuva muda de forma, se desfaz ou desvia): só "pode chegar"
   else if (n.firstMin != null && n.firstMin > 60) head = `${wIcon("partly", "w-in")} <b>Chuva pode chegar por volta das ${atMin(n, n.firstMin)}</b> — incerto, mais de 1 h à frente`;
+  else if (n.firstMin != null && n.apto === false) head = `${wIcon("partly", "w-in")} <b>Chuva pode chegar por volta das ${atMin(n, n.firstMin)}</b> — imagem do radar atrasada, aguardando uma nova para confirmar`;
   else if (n.firstMin != null && n.confirmed === false) head = `${wIcon("partly", "w-in")} <b>Chuva pode chegar por volta das ${atMin(n, n.firstMin)}</b> — aguardando o radar confirmar que ela vem mesmo`;
   // janela de horário: a incerteza da chegada cresce com a antecedência
   else if (n.firstMin != null && n.janela) head = `${wIcon("rain", "w-in")} <b>Possível chuva entre ${atMin(n, Math.max(n.janela[0], (Date.now() - (n.base || Date.now())) / 60e3))} e ${atMin(n, n.janela[1])}</b> — ${intAviso(n)}`;

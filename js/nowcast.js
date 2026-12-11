@@ -114,7 +114,9 @@ async function runNowcast(attempt = 1) {
     radarLatest = r.src === "rv" ? { cv: r.latest.cv, ox: r.latest.ox, oy: r.latest.oy } : null;
     // base: momento do cálculo; os minutos (firstMin, endMin, eta) contam a partir dele
     const base = Date.now();
-    CITIES.forEach(c => nowcast[c.id] = r.cities[c.id] ? { ...finishCity(r.cities[c.id], ageMin), base } : { error: true });
+    // idade da imagem no momento do cálculo (robô: gerado; no navegador é a própria idade)
+    const idadeCalc = r.gerado ? Math.max(0, (Date.parse(r.gerado) / 1000 - r.time) / 60) : ageMin;
+    CITIES.forEach(c => nowcast[c.id] = r.cities[c.id] ? { ...finishCity(r.cities[c.id], ageMin, idadeCalc), base } : { error: true });
 
     // previsão desenhada: imagem da chuva + quanto ela anda (graus por minuto)
     let img = null, t0 = r.time * 1000;
@@ -233,7 +235,9 @@ function renderScore() {
     (L.hib ? `<div class="muted">${uIcon("info")} Experimental (em teste, não muda a previsão): Campo Bom — ` +
       ({ chega: "chuva chegando", "atenção": "só na faixa de incerteza", "sem chuva": "sem chuva" }[L.hib.status] || L.hib.status) +
       (L.hib.chega_min_imagem != null && L.base ? ` em ~${Math.max(0, Math.round(L.hib.chega_min_imagem - (Date.now() / 1000 - L.base) / 60))} min` : "") +
-      (L.hib.status !== "sem chuva" ? ` · confiança ${L.hib.faixa}` + (L.hib.confirmado ? " · confirmado" : "") : "") + `</div>` : "") : "";
+      (L.hib.chega28_min_imagem != null && L.base ? ` · moderada em ~${Math.max(0, Math.round(L.hib.chega28_min_imagem - (Date.now() / 1000 - L.base) / 60))} min` : "") +
+      (L.hib.status !== "sem chuva" ? ` · confiança ${L.hib.faixa}` + (L.hib.confirmado ? " · confirmado" : "") : "") +
+      (L.hib.motivo && L.hib.status !== "sem chuva" ? ` · ${L.hib.motivo}` : "") + `</div>` : "") : "";
   const tot = s ? s.blocos.reduce((a, b) => a + b.hits + b.misses, 0) : 0;
   if (!s || tot < 5) { el.innerHTML = ((s ? `${uIcon("info")} Acerto da previsão: ainda juntando dados${s.dias ? ` (${s.dias} ${s.dias > 1 ? "dias" : "dia"})` : ""}` : "") + learn) || "Ainda sem dados."; return; }
   const pct = (a, b) => (b ? `${Math.round(a / b * 100)}%` : "–");

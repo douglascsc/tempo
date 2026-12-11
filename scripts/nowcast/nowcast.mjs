@@ -20,8 +20,8 @@ const cfg = read("js/config.js");
 const pick = re => { const m = cfg.match(re); if (!m) throw new Error("config.js mudou: " + re); return m[0]; };
 vm.runInThisContext([pick(/const CITIES = \[[\s\S]*?\n\];/), pick(/const RADAR_BOUNDS = \{[^}]*\};/), pick(/const POA_PROXY = "[^"]*";/),
   read("js/radarpoa.js"), read("js/nowcore.js"),
-  "globalThis.__ = { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo, ventoDe, filtrarCelulas, discoMax, METODO_ATIVO, VERSAO, CEL_LIMIAR_DBZ, CEL_AREA_MIN_KM2, CEL_NUCLEO_DBZ, CEL_NUCLEO_MIN_KM2, hibAtualizar, hibLocal, CAPE_INST };"].join("\n"));
-const { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo, ventoDe, filtrarCelulas, discoMax, METODO_ATIVO, VERSAO, CEL_LIMIAR_DBZ, CEL_AREA_MIN_KM2, CEL_NUCLEO_DBZ, CEL_NUCLEO_MIN_KM2, hibAtualizar, hibLocal, CAPE_INST } = globalThis.__;
+  "globalThis.__ = { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo, ventoDe, filtrarCelulas, discoMax, METODO_ATIVO, VERSAO, CEL_LIMIAR_DBZ, CEL_AREA_MIN_KM2, CEL_NUCLEO_DBZ, CEL_NUCLEO_MIN_KM2, hibAtualizar, hibLocal, hibReferencia, hibRegime, CAPE_INST };"].join("\n"));
+const { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo, ventoDe, filtrarCelulas, discoMax, METODO_ATIVO, VERSAO, CEL_LIMIAR_DBZ, CEL_AREA_MIN_KM2, CEL_NUCLEO_DBZ, CEL_NUCLEO_MIN_KM2, hibAtualizar, hibLocal, hibReferencia, hibRegime, CAPE_INST } = globalThis.__;
 const PARAMETROS = { cel_limiar_dbz: CEL_LIMIAR_DBZ, cel_area_min_km2: CEL_AREA_MIN_KM2, cel_nucleo_dbz: CEL_NUCLEO_DBZ, cel_nucleo_min_km2: CEL_NUCLEO_MIN_KM2, metodo_ativo: METODO_ATIVO };
 
 const [estadoPath, outDir] = process.argv.slice(2);
@@ -281,8 +281,15 @@ try {
   const idadeH = (now / 1000 - Nh.time) / 60;
   for (const c of CITIES) {
     const inst = !!(vento && vento[c.id] && vento[c.id].cape >= CAPE_INST);
-    const [o, ab] = hibLocal(cels, NFh, kmh, Nh.geo.x(c.lon), Nh.geo.y(c.lat), inst, idadeH, hib.hits[c.id] || [], Nh.time);
+    const hx = Nh.geo.x(c.lon), hy = Nh.geo.y(c.lat);
+    // o robô só usa imagens com horário lido (frameOf), então ocr = true
+    const [o, ab] = hibLocal(cels, NFh, kmh, hx, hy, inst, idadeH, hib.hits[c.id] || [], Nh.time, true);
     hib.hits[c.id] = [...(hib.hits[c.id] || []), [Nh.time, ab]].slice(-2);
+    hib.ref ||= {};
+    const [rf, rok] = hibReferencia(NFh, kmh, hx, hy, mg, idadeH, hib.ref[c.id] && hib.ref[c.id][0] === Ph?.time && hib.ref[c.id][1], true);
+    hib.ref[c.id] = [Nh.time, rok];
+    o.referencia = rf;
+    o.regime = hibRegime(NFh, cels, kmh, hx, hy);
     res.cities[c.id].hibrido = o;
   }
   log("híbrido (sombra):", cels.length, "células;", CITIES.map(c => `${c.id}=${res.cities[c.id].hibrido.status}`).join(" "));
@@ -300,10 +307,10 @@ try {
   const linha = { t_img: Tn, t_rec: Math.round(now / 100) / 10, versao: VERSAO, metodo, parametros: PARAMETROS,
     movimento: { from: res.motion.from, speed: Math.round(res.motion.speed) }, cidades: {} };
   for (const c of CITIES) {
-    const x = Nraw.geo.x(c.lon), y = Nraw.geo.y(c.lat), d = res.cities[c.id], s = finishCity(d, 0);
+    const x = Nraw.geo.x(c.lon), y = Nraw.geo.y(c.lat), d = res.cities[c.id], s = finishCity(d, 0, (now / 1000 - Tn) / 60);
     const r2 = Math.round(2 / km), r10 = Math.round(10 / km);
     const [ob] = discoMax(Nraw, x, y, r2), [oc] = discoMax(NF, x, y, r2), [oc10] = discoMax(NF, x, y, r10);
-    linha.cidades[c.id] = { obs_bruto_2km: ob, obs_cel_2km: oc, obs_cel_ate_10km: oc10, chega: s.firstMin, confirmado: s.confirmed,
+    linha.cidades[c.id] = { apto: s.apto, idade_calc: Math.round((now / 1000 - Tn) / 60), obs_bruto_2km: ob, obs_cel_2km: oc, obs_cel_ate_10km: oc10, chega: s.firstMin, confirmado: s.confirmed,
       int_local: s.intLocal, int_celula: s.intCel, int_incerteza: s.intInc, concordancia: s.concord, inst: s.inst, pv: pvs[c.id],
       hibrido: d.hibrido || null };
   }
