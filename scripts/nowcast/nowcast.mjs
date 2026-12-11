@@ -20,8 +20,8 @@ const cfg = read("js/config.js");
 const pick = re => { const m = cfg.match(re); if (!m) throw new Error("config.js mudou: " + re); return m[0]; };
 vm.runInThisContext([pick(/const CITIES = \[[\s\S]*?\n\];/), pick(/const RADAR_BOUNDS = \{[^}]*\};/), pick(/const POA_PROXY = "[^"]*";/),
   read("js/radarpoa.js"), read("js/nowcore.js"),
-  "globalThis.__ = { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo, ventoDe, filtrarCelulas, discoMax, METODO_ATIVO, VERSAO, CEL_LIMIAR_DBZ, CEL_AREA_MIN_KM2, CEL_NUCLEO_DBZ, CEL_NUCLEO_MIN_KM2 };"].join("\n"));
-const { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo, ventoDe, filtrarCelulas, discoMax, METODO_ATIVO, VERSAO, CEL_LIMIAR_DBZ, CEL_AREA_MIN_KM2, CEL_NUCLEO_DBZ, CEL_NUCLEO_MIN_KM2 } = globalThis.__;
+  "globalThis.__ = { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo, ventoDe, filtrarCelulas, discoMax, METODO_ATIVO, VERSAO, CEL_LIMIAR_DBZ, CEL_AREA_MIN_KM2, CEL_NUCLEO_DBZ, CEL_NUCLEO_MIN_KM2, hibAtualizar, hibLocal, CAPE_INST };"].join("\n"));
+const { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo, ventoDe, filtrarCelulas, discoMax, METODO_ATIVO, VERSAO, CEL_LIMIAR_DBZ, CEL_AREA_MIN_KM2, CEL_NUCLEO_DBZ, CEL_NUCLEO_MIN_KM2, hibAtualizar, hibLocal, CAPE_INST } = globalThis.__;
 const PARAMETROS = { cel_limiar_dbz: CEL_LIMIAR_DBZ, cel_area_min_km2: CEL_AREA_MIN_KM2, cel_nucleo_dbz: CEL_NUCLEO_DBZ, cel_nucleo_min_km2: CEL_NUCLEO_MIN_KM2, metodo_ativo: METODO_ATIVO };
 
 const [estadoPath, outDir] = process.argv.slice(2);
@@ -270,6 +270,24 @@ const infoMetodo = { ativo: metodo, desc: descMetodo(metodo), nota: notas[metodo
   hist: hist.slice(-3).map(x => ({ ...x, desc_de: descMetodo(x.de), desc_para: descMetodo(x.para) })) };
 
 const acerto = scoreSummary(dias);
+// ----- 5b) método híbrido em SOMBRA (11/12/2026, igual ao HA): só registra; não muda a previsão do site -----
+const hib = estado.hib || {};
+try {
+  const Nh = past[past.length - 1], Ph = past.length >= 2 ? past[past.length - 2] : null;
+  const NFh = filtrarCelulas(Nh), PFh = Ph ? filtrarCelulas(Ph) : null, kmh = Nh.geo.pxKm;
+  const mg = res.motion && (res.motion.vx || res.motion.vy) ? { vx: res.motion.vx, vy: res.motion.vy } : null;
+  const cels = hibAtualizar(hib, NFh, PFh, kmh, Nh.time, Ph ? Ph.time : null, mg);
+  hib.hits ||= {};
+  const idadeH = (now / 1000 - Nh.time) / 60;
+  for (const c of CITIES) {
+    const inst = !!(vento && vento[c.id] && vento[c.id].cape >= CAPE_INST);
+    const [o, ab] = hibLocal(cels, NFh, kmh, Nh.geo.x(c.lon), Nh.geo.y(c.lat), inst, idadeH, hib.hits[c.id] || [], Nh.time);
+    hib.hits[c.id] = [...(hib.hits[c.id] || []), [Nh.time, ab]].slice(-2);
+    res.cities[c.id].hibrido = o;
+  }
+  log("híbrido (sombra):", cels.length, "células;", CITIES.map(c => `${c.id}=${res.cities[c.id].hibrido.status}`).join(" "));
+} catch (e) { log("híbrido:", e.message); }
+
 // ----- 6) histórico (11/12/2026, igual ao HA): uma linha por imagem com o que o robô sabia e previu -----
 // fica no branch "dados" em historico/AAAAMMDD.jsonl (últimos HIST_DIAS dias; HIST_IN = cópia da execução anterior)
 const HIST_DIAS = 30;
@@ -286,12 +304,13 @@ try {
     const r2 = Math.round(2 / km), r10 = Math.round(10 / km);
     const [ob] = discoMax(Nraw, x, y, r2), [oc] = discoMax(NF, x, y, r2), [oc10] = discoMax(NF, x, y, r10);
     linha.cidades[c.id] = { obs_bruto_2km: ob, obs_cel_2km: oc, obs_cel_ate_10km: oc10, chega: s.firstMin, confirmado: s.confirmed,
-      int_local: s.intLocal, int_celula: s.intCel, int_incerteza: s.intInc, concordancia: s.concord, inst: s.inst, pv: pvs[c.id] };
+      int_local: s.intLocal, int_celula: s.intCel, int_incerteza: s.intInc, concordancia: s.concord, inst: s.inst, pv: pvs[c.id],
+      hibrido: d.hibrido || null };
   }
   fs.appendFileSync(path.join(hout, dayOf(Tn).replaceAll("-", "") + ".jsonl"), JSON.stringify(linha) + "\n");
 } catch (e) { log("histórico:", e.message); }
 
 save({ v: 1, status: "ok", gerado: new Date(now).toISOString(), versao: VERSAO, parametros: PARAMETROS, ...res, acerto, metodo: infoMetodo,
   clutter: { pontos: clutPx, imagens: clut.n, min: CLUT_MIN_IMAGENS } },
-  { last: Tn, status: "ok", pend: pendOut, dias, clut, lv: { pend: lvPend, dias: lvDias }, metodo, metodo_hist: hist.slice(-10), mig_sc: 1 });
+  { last: Tn, status: "ok", pend: pendOut, dias, clut, lv: { pend: lvPend, dias: lvDias }, metodo, metodo_hist: hist.slice(-10), mig_sc: 1, hib });
 log("ok · acerto 0–30 min:", JSON.stringify(acerto.blocos[0]));

@@ -30,7 +30,7 @@ const VARIANTES = [...BASES, ...["_s1", "_c1", "_s1_c1"].flatMap(suf => BASES.ma
 // com tendência, limite pelo tamanho e confirmação. O aprendizado continua só como sugestão.
 const METODO_PADRAO = "a0_k54_t1_s1_c1";
 const METODO_ATIVO = METODO_PADRAO;
-const VERSAO = "2026-12-11-etapa1";
+const VERSAO = "2026-12-11-etapa3";
 const RE_METODO = /^a(\d+)_k(\d+)_t([01])(_s1)?(_c1)?$/;
 const parseMetodo = nome => {
   const m = RE_METODO.exec(nome || "") || RE_METODO.exec(METODO_PADRAO);
@@ -542,4 +542,196 @@ function finishCity(d, ageMin) {
     intLocal: d.dbzLocal ?? null, intCel: d.dbzCel ?? null, intInc: d.dbzInc ?? null };
 }
 
-if (typeof module !== "undefined") module.exports = { filtrarCelulas, rotularRegioes, discoMax, VERSAO, METODO_ATIVO, CEL_LIMIAR_DBZ, CEL_AREA_MIN_KM2, CEL_NUCLEO_DBZ, CEL_NUCLEO_MIN_KM2, janelaDe, CAPE_INST, leadMax, ventoDe, ventoVel, computeNowcast, finishCity, sampleGrid, coneAt, isRain, dbzToMmH, DIRS, dirName, toDir, RAIN_DBZ, MOD_DBZ, CELL_DBZ, VARIANTES, METODO_PADRAO, parseMetodo, descMetodo };
+
+// ===================== Método híbrido (11/12/2026), em SOMBRA: só registra, não dispara avisos =====================
+// Mesma especificação do Home Assistant (radar_poa.py, hib_*). 1) células = regiões da grade filtrada;
+// 2) associação com a imagem anterior pela maior sobreposição (3 hipóteses: velocidade da célula, parada,
+// movimento geral), com divisão e fusão; 3) velocidade de cada célula por filtro de Kalman; 4) crescimento e
+// dissipação pela área; 5) vida útil pelo tamanho (horizonte adaptativo); 6) projeção do contorno inteiro:
+// chegada pela borda; 7) só a trajetória principal gera aviso; 150 trajetórias perturbadas (sequência fixa,
+// igual nos dois) dão P_geo, sem alargar o contorno; 8) confirmação em 2 de 3 imagens distintas.
+// Valores iniciais, configuráveis, a confirmar na conferência.
+const HIB_VERSAO = "hibrido-1";
+const HIB_R_LOCAL_KM = 1.5;
+const HIB_VIDA = [[10, 20], [50, 40], [200, 60], [1e18, 90]];
+const HIB_ENCOLHE = -0.30, HIB_VIDA_ENCOLHE = 15;
+const HIB_CONF_N = 2, HIB_CONF_DE = 3, HIB_CONF_TOL = 10;
+const HIB_FORTE_DBZ = 35, HIB_FORTE_KM2 = 10, HIB_FORTE_MIN = 15;
+const HIB_NSIM = 150;
+const HIB_Q = 0.09, HIB_R0 = 0.25, HIB_P0 = 0.64, HIB_P0_SEM = 4.0;
+const HIB_VMAX_KMH = 110;
+const HIB_FAIXAS = [0.3, 0.6];
+const HIB_AVISO_CHEGA = 30, HIB_AVISO_DBZ = 28, HIB_AVISO_CONF = 0.3;
+const HIB_PASSO = 5, HIB_HMAX = 90, HIB_MAX_CELS = 30;
+const hibArred = (x, n = 0) => { const p = 10 ** n; return Math.floor(x * p + 0.5) / p; };
+const hibHalton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+const HIB_EPS = Array.from({ length: HIB_NSIM }, (_, k) => {
+  const u1 = hibHalton(k + 1, 2), u2 = hibHalton(k + 1, 3), rr = Math.sqrt(-2 * Math.log(u1));
+  return [rr * Math.cos(2 * Math.PI * u2), rr * Math.sin(2 * Math.PI * u2)];
+});
+const hibDisco = r => { const o = []; for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) if (i * i + j * j <= r * r) o.push([i, j]); return o; };
+
+// propriedades de cada célula (G filtrada, com G.cel.lab)
+function hibCelulas(G, km) {
+  const { W, g } = G, lab = G.cel.lab, acc = new Map();
+  for (let k = 0; k < lab.length; k++) {
+    const l = lab[k]; if (!l) continue;
+    const x = k % W, y = (k - x) / W, z = g[k];
+    let a = acc.get(l);
+    if (!a) { a = { a: 0, sx: 0, sy: 0, sxx: 0, syy: 0, sxy: 0, n35: 0, z: 0 }; acc.set(l, a); }
+    a.a++; a.sx += x; a.sy += y; a.sxx += x * x; a.syy += y * y; a.sxy += x * y;
+    if (z >= HIB_FORTE_DBZ) a.n35++;
+    if (z > a.z) a.z = z;
+  }
+  const out = new Map();
+  for (const l of [...acc.keys()].sort((p, q) => p - q)) {
+    const a = acc.get(l), cx = a.sx / a.a, cy = a.sy / a.a;
+    const vxx = a.sxx / a.a - cx * cx, vyy = a.syy / a.a - cy * cy, vxy = a.sxy / a.a - cx * cy;
+    const tr = vxx + vyy, det = vxx * vyy - vxy * vxy, d = Math.sqrt(Math.max(0, tr * tr / 4 - det));
+    const l1 = Math.max(0, tr / 2 + d), l2 = Math.max(0, tr / 2 - d);
+    const ang = ((Math.atan2(2 * vxy, vxx - vyy) * 180 / Math.PI / 2) % 180 + 180) % 180;
+    out.set(l, { a: a.a, cx, cy, z: a.z, n35: a.n35, comp: 4 * Math.sqrt(l1) * km, larg: 4 * Math.sqrt(l2) * km, ang });
+  }
+  return out;
+}
+
+// célula anterior de maior sobreposição para cada célula atual (3 hipóteses de deslocamento)
+function hibAssociar(G, GP, cel, velAnt, m, dt) {
+  const { W, H } = G, lab = G.cel.lab, labp = GP.cel.lab, m0 = m ? [m.vx, m.vy] : [0, 0];
+  const melhor = new Map(); // chave atual*1000003+anterior -> maior contagem
+  for (const hip of [0, 1, 2]) {
+    const cont = new Map();
+    for (let k = 0; k < labp.length; k++) {
+      const p = labp[k]; if (!p) continue;
+      const x = k % W, y = (k - x) / W;
+      const v = hip === 0 ? (velAnt.get(p) || m0) : hip === 1 ? [0, 0] : m0;
+      const X = Math.floor(x + v[0] * dt + 0.5), Y = Math.floor(y + v[1] * dt + 0.5);
+      if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+      const l = lab[Y * W + X]; if (!l) continue;
+      const key = l * 1000003 + p; cont.set(key, (cont.get(key) || 0) + 1);
+    }
+    for (const [key, c] of cont) if (c > (melhor.get(key) || 0)) melhor.set(key, c);
+  }
+  const porAtual = new Map();
+  for (const [key, c] of melhor) { const l = Math.floor(key / 1000003), p = key % 1000003; if (!porAtual.has(l)) porAtual.set(l, []); porAtual.get(l).push([p, c]); }
+  const res = new Map();
+  for (const l of cel.keys()) {
+    const lst = (porAtual.get(l) || []).sort((a, b) => a[0] - b[0]);
+    let best = 0, bc = 0;
+    for (const [p, c] of lst) if (c > bc) { best = p; bc = c; }
+    res.set(l, [best, lst.filter(([, c]) => c >= 10).length >= 2]);
+  }
+  return res;
+}
+
+// atualiza o rastreamento com a imagem nova; estado = { t, cels, prox_id } (guardado entre execuções)
+function hibAtualizar(estado, G, GP, km, tImg, tAnt, m) {
+  const cel = hibCelulas(G, km), dt = tAnt ? (tImg - tAnt) / 60 : 0;
+  const ant = estado.t === tAnt && GP && dt > 0 && dt <= 15 ? estado.cels : null;
+  const celp = ant ? hibCelulas(GP, km) : new Map();
+  const mapa = new Map();
+  if (ant) for (const [l, c] of celp) { const e = ant.find(e => Math.abs(e.cx - c.cx) < 0.01 && Math.abs(e.cy - c.cy) < 0.01); if (e) mapa.set(l, e); }
+  const velAnt = new Map([...mapa].map(([l, e]) => [l, [e.vx, e.vy]]));
+  const assoc = ant ? hibAssociar(G, GP, cel, velAnt, m, dt) : new Map();
+  const filhos = new Map();
+  for (const [l, [p]] of assoc) if (p) { if (!filhos.has(p)) filhos.set(p, []); filhos.get(p).push(l); }
+  let prox = estado.prox_id || 1;
+  const novas = [], m0 = m ? [m.vx, m.vy] : null;
+  for (const l of [...cel.keys()].sort((p, q) => p - q)) {
+    const c = cel.get(l), [p, fund] = assoc.get(l) || [0, false], e = p ? mapa.get(p) : null;
+    if (!e) {
+      const v = m0 || [0, 0];
+      novas.push({ ...c, id: prox++, vx: v[0], vy: v[1], P: m0 ? HIB_P0 : HIB_P0_SEM, idade: 1, ah: [[tImg, c.a]], l });
+      continue;
+    }
+    const irmaos = filhos.get(p) || [l];
+    const maior = irmaos.reduce((b, q) => (cel.get(q).a > cel.get(b).a || (cel.get(q).a === cel.get(b).a && q < b) ? q : b), irmaos[0]);
+    const dividiu = irmaos.length > 1;
+    let vx = e.vx, vy = e.vy, P = e.P + HIB_Q * dt / 5;
+    if (!dividiu && !fund) {
+      const zx = (c.cx - e.cx) / dt, zy = (c.cy - e.cy) / dt;
+      if (Math.hypot(zx, zy) * km * 60 <= HIB_VMAX_KMH) {
+        const R = HIB_R0 * Math.max(1, Math.sqrt(20 / Math.max(c.a * km * km, 1e-9))), K = P / (P + R);
+        vx += K * (zx - vx); vy += K * (zy - vy); P = (1 - K) * P;
+      }
+    }
+    const id = dividiu && l !== maior ? prox++ : e.id;
+    const ah = (e.ah || []).filter(x => tImg - x[0] <= 20 * 60).concat([[tImg, c.a]]);
+    novas.push({ ...c, id, vx, vy, P, idade: (e.idade || 1) + 1, ah, l });
+  }
+  estado.cels = novas.map(({ l, ...x }) => x); estado.t = tImg; estado.prox_id = prox;
+  return novas;
+}
+
+function hibVarArea(c) {
+  const ah = c.ah || [], old = ah.filter(x => ah[ah.length - 1][0] - x[0] >= 600);
+  if (!old.length) return null;
+  const a0 = old[old.length - 1][1];
+  return a0 ? (ah[ah.length - 1][1] - a0) / a0 : null;
+}
+function hibVida(c, km, inst) {
+  const ak = c.a * km * km;
+  let v = HIB_VIDA.find(([lim]) => ak < lim)[1];
+  const va = hibVarArea(c);
+  if (va != null && va <= HIB_ENCOLHE) v = Math.min(v, HIB_VIDA_ENCOLHE);
+  if (inst) v = Math.min(v, ak < 120 ? 30 : 60);
+  return Math.min(v, HIB_HMAX);
+}
+
+// previsão do híbrido para um local (hx, hy em pixels da grade G). hitsAnt: [[tImg, chegadaAbs|null], ...]
+function hibLocal(cels, G, km, hx, hy, inst, idadeImg, hitsAnt, tImg) {
+  const { W, H, g } = G, lab = G.cel.lab, r = hibArred(HIB_R_LOCAL_KM / km), off = hibDisco(r);
+  const toca = (l, x, y) => {
+    const X0 = Math.floor(x + 0.5), Y0 = Math.floor(y + 0.5);
+    for (const [i, j] of off) { const X = X0 + i, Y = Y0 + j; if (X >= 0 && Y >= 0 && X < W && Y < H && lab[Y * W + X] === l) return true; }
+    return false;
+  };
+  const cand = [...cels].sort((a, b) => Math.hypot(a.cx - hx, a.cy - hy) - Math.hypot(b.cx - hx, b.cy - hy) || a.id - b.id).slice(0, HIB_MAX_CELS);
+  let melhor = null;
+  const menor = (a, b) => { for (let i = 0; i < a.length; i++) { if (a[i] < b[i]) return true; if (a[i] > b[i]) return false; } return false; };
+  for (const c of cand) {
+    const vida = hibVida(c, km, inst), ts = [];
+    for (let t = HIB_PASSO; t <= vida; t += HIB_PASSO) ts.push(t);
+    if (!ts.length) continue;
+    let chega = null;
+    for (const t of ts) if (toca(c.l, hx - c.vx * t, hy - c.vy * t)) { chega = t; break; }
+    const s = Math.sqrt(Math.max(c.P, 0));
+    let nh = 0;
+    for (const [e1, e2] of HIB_EPS) {
+      const vx = c.vx + s * e1, vy = c.vy + s * e2;
+      for (const t of ts) if (toca(c.l, hx - vx * t, hy - vy * t)) { nh++; break; }
+    }
+    const pgeo = nh / HIB_NSIM;
+    const chave = [chega != null ? 0 : 1, chega != null ? chega : 0, -pgeo, c.id];
+    if (!melhor || menor(chave, melhor.chave)) melhor = { chave, c, chega, pgeo, vida };
+  }
+  if (!melhor || (melhor.chega == null && melhor.pgeo === 0))
+    return [{ versao: HIB_VERSAO, status: "sem chuva", chega_min_imagem: null, confirmado: false, confianca: 0, faixa: "baixa", p_geo: 0, int_local: 0, int_celula: 0, celula: null, aviso: false }, null];
+  const { c, chega, pgeo, vida } = melhor;
+  let intLocal = 0;
+  if (chega != null) for (let t = chega; t <= vida; t += HIB_PASSO) {
+    const x = Math.floor(hx - c.vx * t + 0.5), y = Math.floor(hy - c.vy * t + 0.5);
+    for (const [i, j] of off) { const X = x + i, Y = y + j; if (X >= 0 && Y >= 0 && X < W && Y < H && lab[Y * W + X] === c.l) intLocal = Math.max(intLocal, g[Y * W + X]); }
+  }
+  let conf = false;
+  if (chega != null) {
+    let n = 1;
+    for (const [, ab] of (hitsAnt || []).slice(-(HIB_CONF_DE - 1))) if (ab != null && Math.abs(ab - (tImg + chega * 60)) <= HIB_CONF_TOL * 60) n++;
+    conf = n >= HIB_CONF_N || (c.z >= HIB_FORTE_DBZ && c.n35 * km * km >= HIB_FORTE_KM2 && chega <= HIB_FORTE_MIN);
+  }
+  const va = hibVarArea(c);
+  const C = pgeo * (chega != null && chega <= 0.5 * vida ? 1 : 0.7) * (va != null && va <= HIB_ENCOLHE ? 0.6 : 1) *
+    (c.idade <= 1 ? 0.5 : c.idade === 2 ? 0.8 : 1) * (idadeImg <= 10 ? 1 : 0.7);
+  const faixa = C < HIB_FAIXAS[0] ? "baixa" : C < HIB_FAIXAS[1] ? "média" : "alta";
+  const out = {
+    versao: HIB_VERSAO, status: chega != null ? "chega" : "atenção", chega_min_imagem: chega, confirmado: conf,
+    confianca: hibArred(C, 2), faixa, p_geo: hibArred(pgeo, 2), int_local: hibArred(intLocal), int_celula: hibArred(c.z),
+    celula: { id: c.id, area_km2: hibArred(c.a * km * km, 1), nucleo35_km2: hibArred(c.n35 * km * km, 1), comp_km: hibArred(c.comp, 1),
+      larg_km: hibArred(c.larg, 1), orient_graus: hibArred(c.ang), vel_kmh: hibArred(Math.hypot(c.vx, c.vy) * km * 60),
+      sigma_kmh: hibArred(Math.sqrt(Math.max(c.P, 0)) * km * 60), idade_imagens: c.idade, var_area_15min: va == null ? null : hibArred(va, 2), vida_min: vida },
+    aviso: chega != null && conf && chega - idadeImg <= HIB_AVISO_CHEGA && intLocal >= HIB_AVISO_DBZ && C >= HIB_AVISO_CONF,
+  };
+  return [out, chega == null ? null : tImg + chega * 60];
+}
+
+if (typeof module !== "undefined") module.exports = { hibAtualizar, hibLocal, hibCelulas, HIB_VERSAO, HIB_R_LOCAL_KM, filtrarCelulas, rotularRegioes, discoMax, VERSAO, METODO_ATIVO, CEL_LIMIAR_DBZ, CEL_AREA_MIN_KM2, CEL_NUCLEO_DBZ, CEL_NUCLEO_MIN_KM2, janelaDe, CAPE_INST, leadMax, ventoDe, ventoVel, computeNowcast, finishCity, sampleGrid, coneAt, isRain, dbzToMmH, DIRS, dirName, toDir, RAIN_DBZ, MOD_DBZ, CELL_DBZ, VARIANTES, METODO_PADRAO, parseMetodo, descMetodo };

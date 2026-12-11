@@ -63,7 +63,7 @@ let radarLearn = null;   // aprendizado e ecos fixos (calculados pelo robô)
 async function serverNowcast() {
   const j = await (await fetchWithTimeout(`${POA_PROXY}nowcast?t=${Math.floor(Date.now() / 60000)}`, 10000)).json();
   radarScore = j.acerto || null;
-  radarLearn = j.metodo ? { metodo: j.metodo, clutter: j.clutter } : null;
+  radarLearn = j.metodo ? { metodo: j.metodo, clutter: j.clutter, hib: j.cities && j.cities.cb ? j.cities.cb.hibrido : null, base: j.time } : null;
   if (j.status === "formato") { poaWarn = j.motivo || "imagem fora do padrão"; return null; }
   poaWarn = null;
   const age = Date.now() / 1000 - (j.time || 0);
@@ -229,7 +229,12 @@ function renderScore() {
       : lm.chuvas_ativo != null && lm.chuvas_ativo < lm.min ? ` · método novo, juntando dados (${lm.chuvas_ativo} de ${lm.min} chuvas para comparar com os outros)`
       : lm.nota != null ? ` · nota ${Math.round(lm.nota)} de 100` : "") +
     (lm.hist && lm.hist.length ? ` · última troca: ${new Date(lm.hist.at(-1).t * 1000).toLocaleDateString("pt-BR")}` : "") +
-    (L.clutter && L.clutter.imagens >= L.clutter.min ? ` · ${L.clutter.pontos} ecos fixos ignorados` : "") + `</div>` : "";
+    (L.clutter && L.clutter.imagens >= L.clutter.min ? ` · ${L.clutter.pontos} ecos fixos ignorados` : "") + `</div>` +
+    // método experimental (11/12/2026, igual ao HA): roda em sombra, não muda a previsão acima
+    (L.hib ? `<div class="muted">${uIcon("info")} Experimental (em teste, não muda a previsão): Campo Bom — ` +
+      ({ chega: "chuva chegando", "atenção": "só na faixa de incerteza", "sem chuva": "sem chuva" }[L.hib.status] || L.hib.status) +
+      (L.hib.chega_min_imagem != null && L.base ? ` em ~${Math.max(0, Math.round(L.hib.chega_min_imagem - (Date.now() / 1000 - L.base) / 60))} min` : "") +
+      (L.hib.status !== "sem chuva" ? ` · confiança ${L.hib.faixa}` + (L.hib.confirmado ? " · confirmado" : "") : "") + `</div>` : "") : "";
   const tot = s ? s.blocos.reduce((a, b) => a + b.hits + b.misses, 0) : 0;
   if (!s || tot < 5) { el.innerHTML = ((s ? `${uIcon("info")} Acerto da previsão: ainda juntando dados${s.dias ? ` (${s.dias} ${s.dias > 1 ? "dias" : "dia"})` : ""}` : "") + learn) || "Ainda sem dados."; return; }
   const pct = (a, b) => (b ? `${Math.round(a / b * 100)}%` : "–");
