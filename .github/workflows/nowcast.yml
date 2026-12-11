@@ -26,7 +26,10 @@ jobs:
         working-directory: scripts/nowcast
         run: npm install --no-audit --no-fund
       - name: Estado anterior
-        run: git fetch --depth=1 origin dados && git show origin/dados:estado.json > /tmp/estado.json || echo '{}' > /tmp/estado.json
+        run: |
+          git fetch --depth=1 origin dados && git show origin/dados:estado.json > /tmp/estado.json || echo '{}' > /tmp/estado.json
+          # histórico de previsões (11/12/2026): continua de onde a execução anterior parou
+          mkdir -p /tmp/hist_prev && (git archive FETCH_HEAD historico | tar -x -C /tmp/hist_prev) 2>/dev/null || true
       # Imagens do radar guardadas pela execução anterior: só as novas são baixadas da Climatempo
       - name: Imagens guardadas
         uses: actions/cache/restore@v4
@@ -37,6 +40,7 @@ jobs:
       - name: Calcula
         env:
           FRAMES_DIR: /tmp/frames
+          HIST_IN: /tmp/hist_prev/historico
         run: node scripts/nowcast/nowcast.mjs /tmp/estado.json /tmp/out
       - name: Tem resultado novo?
         id: novo
@@ -46,7 +50,7 @@ jobs:
         run: |
           cd /tmp/out
           git init -q -b dados
-          git add nowcast.json estado.json
+          git add nowcast.json estado.json historico
           git -c user.name="nowcast" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "nowcast $(date -u +%H:%M)"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" dados
       - name: Guarda as imagens

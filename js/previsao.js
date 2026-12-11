@@ -171,20 +171,26 @@ const leftMin = (n, m) => Math.max(0, Math.round(m - (Date.now() - (n.base || Da
 const durTxt = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? " " + String(m % 60).padStart(2, "0") : ""}`;
 
 // Resposta do radar em duas partes: texto (o que vem aí) e linha do tempo (4 blocos de 15 min)
+// intensidade do aviso (11/12/2026, igual ao HA): a prevista sobre a cidade; a célula inteira só se for mais forte
+const intAviso = n => {
+  const loc = n.intLocal != null && n.intLocal > 0 ? n.intLocal : n.firstDbz;
+  const txt = intensity(loc)[1];
+  return n.intCel != null && n.intCel > loc && intensity(n.intCel)[1] !== txt ? `${txt} (célula ${intensity(n.intCel)[1]})` : txt;
+};
 function nowcastHtml(n) {
   if (!n) return `<div class="nc-text"><div class="skel-line"></div><div class="skel-line short"></div><div class="skel-line short"></div></div>
     <div class="nc-tl"><div class="nc-blocks skel-blocks"></div></div>`;
   if (n.error) return `<div class="nc-text muted">Radar indisponível no momento. <button class="linkbtn" onclick="refresh()">Tentar de novo</button></div><div class="nc-tl"></div>`;
   let head;
   // a imagem do radar tem alguns minutos: chuva a poucos km pode já estar chegando
-  if (n.firstMin === 0 && n.nearKm != null && n.nearKm >= 2) head = `${wIcon("rain", "w-in")} <b>Chuva chegando agora</b> — ${intensity(n.firstDbz)[1]}`;
-  else if (n.firstMin === 0) head = `${wIcon("rain", "w-in")} <b>Possível chuva agora</b> — ${intensity(n.firstDbz)[1]}`;
+  if (n.firstMin === 0 && n.nearKm != null && n.nearKm >= 2) head = `${wIcon("rain", "w-in")} <b>Chuva chegando agora</b> — ${intAviso(n)}`;
+  else if (n.firstMin === 0) head = `${wIcon("rain", "w-in")} <b>Possível chuva agora</b> — ${intAviso(n)}`;
   // mais de 1 h à frente a previsão erra muito (a chuva muda de forma, se desfaz ou desvia): só "pode chegar"
   else if (n.firstMin != null && n.firstMin > 60) head = `${wIcon("partly", "w-in")} <b>Chuva pode chegar por volta das ${atMin(n, n.firstMin)}</b> — incerto, mais de 1 h à frente`;
   else if (n.firstMin != null && n.confirmed === false) head = `${wIcon("partly", "w-in")} <b>Chuva pode chegar por volta das ${atMin(n, n.firstMin)}</b> — aguardando o radar confirmar que ela vem mesmo`;
   // janela de horário: a incerteza da chegada cresce com a antecedência
-  else if (n.firstMin != null && n.janela) head = `${wIcon("rain", "w-in")} <b>Possível chuva entre ${atMin(n, Math.max(n.janela[0], (Date.now() - (n.base || Date.now())) / 60e3))} e ${atMin(n, n.janela[1])}</b> — ${intensity(n.firstDbz)[1]}`;
-  else if (n.firstMin != null) head = `${wIcon("rain", "w-in")} <b>Possível chuva por volta das ${atMin(n, n.firstMin)}</b> — ${intensity(n.firstDbz)[1]}`;
+  else if (n.firstMin != null && n.janela) head = `${wIcon("rain", "w-in")} <b>Possível chuva entre ${atMin(n, Math.max(n.janela[0], (Date.now() - (n.base || Date.now())) / 60e3))} e ${atMin(n, n.janela[1])}</b> — ${intAviso(n)}`;
+  else if (n.firstMin != null) head = `${wIcon("rain", "w-in")} <b>Possível chuva por volta das ${atMin(n, n.firstMin)}</b> — ${intAviso(n)}`;
   else head = `${wIcon("partly", "w-in")} <b>Sem sinal de chuva</b> nas próximas 2 h`;
 
   // 1) até quando · 2) quantos mm · 3) se fortalecendo ou enfraquecendo
@@ -193,7 +199,8 @@ function nowcastHtml(n) {
     sub.push(n.endMin != null ? `até ~${atMin(n, n.endMin)}` : "por mais de 2 h");
     if (n.mm >= 0.1) sub.push(`~${fmtMm(n.mm)} mm na próxima hora`);
   }
-  if (n.firstMin > 0 && n.firstMin <= 60 && n.chance != null) sub.push(`chance de ~${n.chance}% em 1 h`);
+  // concordância entre as variações do radar: NÃO é probabilidade de chuva (11/12/2026)
+  if (n.firstMin > 0 && n.firstMin <= 60 && n.concord != null) sub.push(`${n.concord}% das variações do radar concordam (não é probabilidade)`);
   if (n.inst && n.firstMin > 0) sub.push("dia instável: pancadas mudam rápido");
   if (n.trend === "up") sub.push(`${uIcon("up")} se intensificando`);
   else if (n.trend === "down") sub.push(`${uIcon("down")} enfraquecendo`);

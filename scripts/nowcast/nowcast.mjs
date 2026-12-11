@@ -20,8 +20,9 @@ const cfg = read("js/config.js");
 const pick = re => { const m = cfg.match(re); if (!m) throw new Error("config.js mudou: " + re); return m[0]; };
 vm.runInThisContext([pick(/const CITIES = \[[\s\S]*?\n\];/), pick(/const RADAR_BOUNDS = \{[^}]*\};/), pick(/const POA_PROXY = "[^"]*";/),
   read("js/radarpoa.js"), read("js/nowcore.js"),
-  "globalThis.__ = { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo, ventoDe };"].join("\n"));
-const { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo, ventoDe } = globalThis.__;
+  "globalThis.__ = { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo, ventoDe, filtrarCelulas, discoMax, METODO_ATIVO, VERSAO, CEL_LIMIAR_DBZ, CEL_AREA_MIN_KM2, CEL_NUCLEO_DBZ, CEL_NUCLEO_MIN_KM2 };"].join("\n"));
+const { CITIES, POA_PROXY, poaGrid, poaCoarse, poaTime, poaCheck, POA_FRAMES_ROBO, computeNowcast, finishCity, coneAt, isRain, VARIANTES, METODO_PADRAO, descMetodo, ventoDe, filtrarCelulas, discoMax, METODO_ATIVO, VERSAO, CEL_LIMIAR_DBZ, CEL_AREA_MIN_KM2, CEL_NUCLEO_DBZ, CEL_NUCLEO_MIN_KM2 } = globalThis.__;
+const PARAMETROS = { cel_limiar_dbz: CEL_LIMIAR_DBZ, cel_area_min_km2: CEL_AREA_MIN_KM2, cel_nucleo_dbz: CEL_NUCLEO_DBZ, cel_nucleo_min_km2: CEL_NUCLEO_MIN_KM2, metodo_ativo: METODO_ATIVO };
 
 const [estadoPath, outDir] = process.argv.slice(2);
 let estado = {};
@@ -188,8 +189,8 @@ const clut = updateClutter(estado.clut || {}, past[past.length - 1].mot);
 const clutPx = applyClutter(clut, past);
 log(`ecos fixos: ${clutPx} pontos ignorados (${clut.n} imagens no mapa)`);
 
-// ----- 4) nowcast, com o método escolhido pelo aprendizado -----
-const metodo = VARIANTES.includes(estado.metodo) ? estado.metodo : METODO_PADRAO;
+// ----- 4) nowcast, com o método FIXO (11/12/2026: sem troca automática, igual ao Home Assistant) -----
+const metodo = METODO_ATIVO;
 // vento previsto a ~3 km de altura em cada cidade (plano B quando o radar não consegue medir o movimento)
 let vento = null;
 try {
@@ -249,39 +250,48 @@ for (const p of lv.pend || []) {
 }
 // previsões desta imagem (cidades onde ainda não chove)
 lvPend.push({ t: Tn, p: Object.fromEntries(CITIES.filter(c => res.cities[c.id].pv && !res.cities[c.id].ok[0]).map(c => [c.id, res.cities[c.id].pv])) });
+const pvs = Object.fromEntries(CITIES.map(c => [c.id, res.cities[c.id].pv || null]));
 for (const c of CITIES) delete res.cities[c.id].pv; // não vai para o site
 for (const k of Object.keys(lvDias).sort().slice(0, -31)) delete lvDias[k];
 const lim21 = dayOf(Tn - 21 * 86400);
 const { rk, chuvas } = ranking(Object.fromEntries(Object.entries(lvDias).filter(([d]) => d >= lim21)));
 const notas = Object.fromEntries(rk.map(r => [r[0], r[1]]));
-let novo = metodo;
+// 11/12/2026: o ranking continua sendo calculado, mas só como SUGESTÃO; nada troca sozinho
 const hist = estado.metodo_hist || [];
-// só entram na disputa métodos já conferidos em pelo menos MIN_CHUVAS_TROCA chuvas (os novos começam do zero);
-// enquanto o método em uso ainda não tem chuvas suficientes, ele fica (não perde para quem tem mais dados)
+// só entram métodos já conferidos em pelo menos MIN_CHUVAS_TROCA chuvas
 const chuvasDe = r => r[2] + r[4];
 const aptos = rk.filter(r => chuvasDe(r) >= MIN_CHUVAS_TROCA);
 const atual = rk.find(r => r[0] === metodo);
-const atualApto = !!atual && chuvasDe(atual) >= MIN_CHUVAS_TROCA;
-if (aptos.length && atualApto && aptos[0][0] !== metodo && aptos[0][1] >= (notas[metodo] || 0) + MARGEM_TROCA) {
-  novo = aptos[0][0];
-  hist.push({ t: Tn, de: metodo, para: novo, nota_de: notas[metodo] || 0, nota_para: aptos[0][1], chuvas });
-  log("aprendizado: troca de", metodo, "para", novo);
-}
-// uma vez só: liga os dois ajustes contra avisos falsos (limite pelo tamanho e confirmação) no método escolhido;
-// depois o aprendizado compara com e sem eles e fica com o que acertar mais
-if (!estado.mig_sc && !/_s1|_c1/.test(novo) && VARIANTES.includes(novo + "_s1_c1")) {
-  hist.push({ t: Tn, de: novo, para: novo + "_s1_c1", nota_de: notas[novo] || 0, nota_para: null, chuvas, motivo: "ajustes contra avisos falsos" });
-  log("aprendizado: liga limite pelo tamanho e confirmação:", novo + "_s1_c1");
-  novo += "_s1_c1";
-}
+const recomendado = aptos.length && aptos[0][0] !== metodo && aptos[0][1] >= (notas[metodo] || 0) + MARGEM_TROCA ? aptos[0][0] : null;
 const infoMetodo = { ativo: metodo, desc: descMetodo(metodo), nota: notas[metodo] ?? null, chuvas,
   chuvas_ativo: atual ? chuvasDe(atual) : 0, min: MIN_CHUVAS_TROCA,
-  proximo: novo !== metodo ? novo : null,
+  troca_automatica: false, recomendado, desc_recomendado: recomendado ? descMetodo(recomendado) : null,
   top: (aptos.length ? aptos : rk).slice(0, 3).map(r => [...r, descMetodo(r[0])]),
   hist: hist.slice(-3).map(x => ({ ...x, desc_de: descMetodo(x.de), desc_para: descMetodo(x.para) })) };
 
 const acerto = scoreSummary(dias);
-save({ v: 1, status: "ok", gerado: new Date(now).toISOString(), ...res, acerto, metodo: infoMetodo,
+// ----- 6) histórico (11/12/2026, igual ao HA): uma linha por imagem com o que o robô sabia e previu -----
+// fica no branch "dados" em historico/AAAAMMDD.jsonl (últimos HIST_DIAS dias; HIST_IN = cópia da execução anterior)
+const HIST_DIAS = 30;
+try {
+  const hin = process.env.HIST_IN || "", hout = path.join(outDir, "historico");
+  fs.mkdirSync(hout, { recursive: true });
+  const limH = dayOf(Tn - HIST_DIAS * 86400).replaceAll("-", "");
+  if (hin && fs.existsSync(hin)) for (const f of fs.readdirSync(hin)) if (/^\d{8}\.jsonl$/.test(f) && f.slice(0, 8) >= limH) fs.copyFileSync(path.join(hin, f), path.join(hout, f));
+  const Nraw = past[past.length - 1], NF = filtrarCelulas(Nraw), km = Nraw.geo.pxKm;
+  const linha = { t_img: Tn, t_rec: Math.round(now / 100) / 10, versao: VERSAO, metodo, parametros: PARAMETROS,
+    movimento: { from: res.motion.from, speed: Math.round(res.motion.speed) }, cidades: {} };
+  for (const c of CITIES) {
+    const x = Nraw.geo.x(c.lon), y = Nraw.geo.y(c.lat), d = res.cities[c.id], s = finishCity(d, 0);
+    const r2 = Math.round(2 / km), r10 = Math.round(10 / km);
+    const [ob] = discoMax(Nraw, x, y, r2), [oc] = discoMax(NF, x, y, r2), [oc10] = discoMax(NF, x, y, r10);
+    linha.cidades[c.id] = { obs_bruto_2km: ob, obs_cel_2km: oc, obs_cel_ate_10km: oc10, chega: s.firstMin, confirmado: s.confirmed,
+      int_local: s.intLocal, int_celula: s.intCel, int_incerteza: s.intInc, concordancia: s.concord, inst: s.inst, pv: pvs[c.id] };
+  }
+  fs.appendFileSync(path.join(hout, dayOf(Tn).replaceAll("-", "") + ".jsonl"), JSON.stringify(linha) + "\n");
+} catch (e) { log("histórico:", e.message); }
+
+save({ v: 1, status: "ok", gerado: new Date(now).toISOString(), versao: VERSAO, parametros: PARAMETROS, ...res, acerto, metodo: infoMetodo,
   clutter: { pontos: clutPx, imagens: clut.n, min: CLUT_MIN_IMAGENS } },
-  { last: Tn, status: "ok", pend: pendOut, dias, clut, lv: { pend: lvPend, dias: lvDias }, metodo: novo, metodo_hist: hist.slice(-10), mig_sc: 1 });
+  { last: Tn, status: "ok", pend: pendOut, dias, clut, lv: { pend: lvPend, dias: lvDias }, metodo, metodo_hist: hist.slice(-10), mig_sc: 1 });
 log("ok · acerto 0–30 min:", JSON.stringify(acerto.blocos[0]));
