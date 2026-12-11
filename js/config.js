@@ -65,7 +65,6 @@ const SRC = {
   ct: '<a href="https://radar-poa-13561874921.us-east1.run.app/" target="_blank" rel="noopener">Climatempo</a>',
   om: '<a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>',
   osm: '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
-  inmet: '<a href="https://alertas2.inmet.gov.br/" target="_blank" rel="noopener">INMET</a>',
 };
 // dados mais velhos que isso ganham o selo "atrasado"
 const RADAR_STALE_MIN = 45;  // radar usado nos cálculos (robô a cada 15 min; POA publica com ~15–20 min de atraso)

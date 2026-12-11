@@ -6,7 +6,6 @@ async function refresh() {
   lastRefresh = Date.now();
   loadRadar();
   if (riverOf(selected)) loadRiver();
-  loadInmet().then(renderCards); // avisos do INMET chegam por fora, sem segurar o resto
   const st = document.getElementById("updated");
   let ok = true;
   try {

@@ -1,7 +1,7 @@
 {
   "name": "Vai chover?",
   "short_name": "Vai chover?",
-  "description": "Chuva nas próximas 2 h pelo radar, previsão, avisos do INMET e nível do Rio dos Sinos.",
+  "description": "Chuva nas próximas 2 h pelo radar, previsão e nível do Rio dos Sinos.",
   "lang": "pt-BR",
   "start_url": "./",
   "scope": "./",

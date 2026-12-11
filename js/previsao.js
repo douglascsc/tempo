@@ -260,7 +260,6 @@ function renderCards() {
   // do modelo fica só máx/mín do dia; o resto do cartão vem do radar
   box.innerHTML = `<article class="card wide city-top" style="--city:${c.color}">
     <h3 class="vh">${c.name}</h3>
-    ${inmetHtml(c) ? `<div class="inmet-box">${inmetHtml(c)}</div>` : ""}
     <div class="wx-head">
       <div class="mini-col">
         <button class="mini-btn" onclick="openMini()" aria-label="Ampliar o mini-radar de ${c.name}" title="Toque para ampliar">
@@ -276,7 +275,7 @@ function renderCards() {
     ${nowcastHtml(nowcast[c.id])}
     ${srcLine(`mini-radar: radar de Porto Alegre, imagem da ${SRC.ct} (horário embaixo dele) ·
       chuva nas próximas 2 h, distâncias, mm e direção: ${radarMotion?.src === "rv" ? `radar ${SRC.rv}${POA_PROXY ? ` (radar de POA ${poaWarn ? "fora do padrão" : poaStale ? "atrasado na Climatempo" : "indisponível"} no momento)` : ""}` : `radar de Porto Alegre (${SRC.ct})${radarMotion?.server ? ", calculado a cada 5 min" : ""}`}${radarMotion ? ` (imagem às ${hhmm(radarMotion.time)})` : ""}, mm são estimativa${windSrc(nowcast[c.id])} ·
-      ${f ? `máx/mín: previsão do tempo ${SRC.om}${forecastSaved ? ` (${savedTxt()})` : ""} · ` : ""}cores: Defesa Civil · avisos: ${SRC.inmet}`)}
+      ${f ? `máx/mín: previsão do tempo ${SRC.om}${forecastSaved ? ` (${savedTxt()})` : ""} · ` : ""}cores: Defesa Civil`)}
   </article>`;
   ctCrop(box.querySelector(".ct-mini"), c);
 
