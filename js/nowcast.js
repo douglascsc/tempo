@@ -223,8 +223,7 @@ function renderScore() {
   const L = radarLearn, lm = L && L.metodo;
   // 11/12/2026: método fixo (igual ao Home Assistant); o ranking só sugere, não troca sozinho
   const learn = lm ? `<div class="muted">${uIcon("sparkle")} Método em uso: ${lm.desc}` +
-    (lm.troca_automatica === false ? " · fixo, sem troca automática" +
-      (lm.recomendado ? ` · a conferência pelo próprio radar sugere: ${lm.desc_recomendado} (só sugestão)` : "")
+    (lm.troca_automatica === false ? " · fixo, sem troca automática"
       : lm.chuvas < lm.min ? ` · aprendendo (${lm.chuvas} de ${lm.min} chuvas para começar a escolher sozinho)`
       : lm.chuvas_ativo != null && lm.chuvas_ativo < lm.min ? ` · método novo, juntando dados (${lm.chuvas_ativo} de ${lm.min} chuvas para comparar com os outros)`
       : lm.nota != null ? ` · nota ${Math.round(lm.nota)} de 100` : "") +
